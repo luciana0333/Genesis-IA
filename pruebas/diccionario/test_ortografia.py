@@ -181,3 +181,13 @@ class TestOrtografia(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVocabularioDeProgramas(unittest.TestCase):
+    def test_lenguaje_de_la_caja_y_programas_del_estado(self):
+        # Caso de la usuaria (28 nov.): «coberturados» es lenguaje de la Caja; Fogapi e Impulso MyPerú son programas.
+        for texto in ("Busca créditos coberturados por los fondos de crédito (Reactiva, FAE, Impulso MyPeru y Fogapi)",
+                      "Créditos con cobertura de Impulso MyPerú y Fogapi", "Cuenta coberturada",
+                      "Indica si la persona tiene carnet Conadis"):
+            with self.subTest(texto=texto):
+                self.assertEqual(ortografia.palabras_mal_escritas(texto), [])

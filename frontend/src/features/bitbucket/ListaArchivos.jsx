@@ -1,11 +1,12 @@
 import { useId } from 'react';
 import {
-  IconoAdjunto, IconoArchivos, IconoCodigo, IconoEliminado, IconoFlecha, IconoLibro, IconoMenos, IconoPregunta, IconoPunto,
+  IconoArchivos, IconoCodigo, IconoFlecha, IconoLibro, IconoMenos, IconoPregunta, IconoPunto,
   IconoTabla,
 } from '../../components/Iconos';
-import { MODULOS, carpetaArchivo, nombreArchivo, tipoDe } from './archivos';
+import { MODULOS, nombreArchivo, tipoDe } from './archivos';
 import { describirReferencia } from './enlace';
 
+const ESTADOS = { agregado: 'Nuevo', modificado: 'Modificado', renombrado: 'Renombrado' };
 const ICONOS = { tabla: IconoTabla, libro: IconoLibro, codigo: IconoCodigo, otro: IconoArchivos };
 
 function IconoTipo({ archivo }) {
@@ -63,62 +64,36 @@ function TarjetaArchivo({ fila, numero, onElegir }) {
   const clases = ['bb-tarjeta'];
   if (situacion === 'confirmar') clases.push('bb-tarjeta-duda');
   if (situacion === 'omitido') clases.push('bb-tarjeta-omitida');
+  // Banda lateral con el ícono y el número; roja en la que espera respuesta (usuaria, 28 nov.).
   return (
     <article className={clases.join(' ')}>
-      <span className={situacion === 'confirmar' ? 'bb-numero bb-numero-alerta' : 'bb-numero'}>
-        {situacion === 'confirmar' ? 'Requiere tu respuesta' : String(numero).padStart(2, '0')}
-      </span>
-      <div className="bb-tarjeta-cabecera">
+      <div className="bb-tarjeta-banda">
         <IconoTipo archivo={archivo} />
+        <span className="bb-numero">{String(numero).padStart(2, '0')}</span>
+      </div>
+      <div className="bb-tarjeta-cuerpo">
         <div className="bb-tarjeta-nombres">
-          <p className="bb-archivo">{nombreArchivo(archivo.ruta)}</p>
-          <p className="bb-archivo-detalle">
-            {!duda && <em>{tipoDe(archivo).etiqueta}</em>}
-            {!duda && carpetaArchivo(archivo.ruta) && ' · '}
-            {carpetaArchivo(archivo.ruta)}
-            {archivo.estado === 'modificado' && ' · modificado'}
-          </p>
-          {archivo.motivo && <p className="bb-archivo-motivo">{archivo.motivo}</p>}
+          <p className="bb-archivo" title={archivo.motivo || archivo.ruta}>{nombreArchivo(archivo.ruta)}</p>
+          {duda
+            ? <p className="bb-archivo-detalle bb-por-confirmar">Por confirmar</p>
+            : <p className="bb-archivo-detalle">{[tipoDe(archivo).etiqueta, ESTADOS[archivo.estado]].filter(Boolean).join(' · ')}</p>}
+        </div>
+        {revision?.error && <p className="bb-tarjeta-aviso">{revision.error}</p>}
+        <div className="bb-tarjeta-pie">
+          {duda && situacion !== 'omitido'
+            ? <PreguntaModulo fila={fila} onElegir={onElegir} />
+            : <SelectorModulo fila={fila} onElegir={onElegir} />}
         </div>
       </div>
-      {revision?.error && <p className="bb-tarjeta-aviso">{revision.error}</p>}
-      <div className="bb-tarjeta-pie">
-        {duda && situacion !== 'omitido'
-          ? <PreguntaModulo fila={fila} onElegir={onElegir} />
-          : <SelectorModulo fila={fila} onElegir={onElegir} />}
-      </div>
     </article>
-  );
-}
-
-function Aparte({ icono: Icono, titulo, filas, detalle }) {
-  if (!filas.length) return null;
-  return (
-    <p className="bb-aparte">
-      <Icono />
-      <span>
-        <b>{titulo}:</b>{' '}
-        {filas.map((fila, indice) => (
-          <span key={fila.archivo.id}>
-            {indice > 0 && ' · '}
-            {nombreArchivo(fila.archivo.ruta)}
-            {detalle && ` (${detalle(fila)})`}
-          </span>
-        ))}
-      </span>
-    </p>
   );
 }
 
 /** Paso 2: qué es cada archivo y dónde se revisa. */
 export function ListaArchivos({ cambio, filas, cuenta, onElegir, onRevisar }) {
   const visibles = filas.filter((fila) => ['revisar', 'confirmar', 'omitido'].includes(fila.situacion));
-  const adjuntos = filas.filter((fila) => fila.situacion === 'adjunto');
-  const sinReglas = filas.filter((fila) => fila.situacion === 'sinReglas');
-  const eliminados = filas.filter((fila) => fila.situacion === 'eliminado');
   const { origen } = cambio;
   const detalleOrigen = [origen.repositorio, origen.autor].filter(Boolean).join(' · ');
-  const nombrePorId = Object.fromEntries(filas.map((fila) => [fila.archivo.id, nombreArchivo(fila.archivo.ruta)]));
 
   return (
     <section className="bb-seccion" aria-labelledby="bb-lista-titulo">
@@ -140,17 +115,6 @@ export function ListaArchivos({ cambio, filas, cuenta, onElegir, onRevisar }) {
           {visibles.map((fila, indice) => (
             <TarjetaArchivo key={fila.archivo.id} fila={fila} numero={indice + 1} onElegir={onElegir} />
           ))}
-        </div>
-
-        <div className="bb-apartes">
-          <Aparte
-            icono={IconoAdjunto}
-            titulo="Se revisan junto con su tabla"
-            filas={adjuntos}
-            detalle={(fila) => `con ${nombrePorId[fila.archivo.pareja] ?? 'su tabla'}`}
-          />
-          <Aparte icono={IconoMenos} titulo="Sin reglas de revisión" filas={sinReglas} detalle={(fila) => tipoDe(fila.archivo).etiqueta.toLowerCase()} />
-          <Aparte icono={IconoEliminado} titulo="Eliminados en el cambio" filas={eliminados} />
         </div>
 
         <div className="bb-cierre">

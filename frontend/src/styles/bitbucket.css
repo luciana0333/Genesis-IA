@@ -382,46 +382,85 @@
   gap: 18px;
 }
 
+/* Tarjeta con banda lateral: ícono y número en la franja gris; roja en la que espera respuesta (usuaria, 28 nov.). */
 .bb-tarjeta {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px 22px 18px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--bg-card);
   box-shadow: var(--bb-sombra);
 }
 
-.bb-tarjeta-duda {
-  box-shadow: var(--bb-sombra), inset 0 3px 0 var(--red-main);
+.bb-tarjeta-banda {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 0 18px;
+  border-right: 1px solid var(--border);
+  background: #f7f7f9;
+}
+
+.bb-tarjeta-banda .bb-icono-tipo {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.bb-tarjeta-banda .bb-icono-tipo svg {
+  width: 17px;
+  height: 17px;
+}
+
+.bb-numero {
+  margin-top: auto;
+  color: #d3d3db;
+  font-family: var(--font-sans);
+  font-size: 1.35rem;
+  font-style: italic;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.bb-tarjeta-cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px 22px 18px;
+}
+
+.bb-tarjeta-duda .bb-tarjeta-banda {
+  border-right-color: var(--red-main);
+  background: var(--red-main);
+}
+
+.bb-tarjeta-duda .bb-tarjeta-banda .bb-icono-tipo {
+  border-color: #ffffff;
+}
+
+.bb-tarjeta-duda .bb-numero {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.bb-por-confirmar {
+  color: var(--red-main);
+  font-weight: 500;
+}
+
+/* Como la idea 2: «Se revisa en» y el selector debajo del nombre, sin línea (usuaria, 28 nov.). */
+.bb-tarjeta .bb-tarjeta-pie {
+  padding-top: 0;
+  box-shadow: none;
 }
 
 .bb-tarjeta-omitida {
   opacity: 0.6;
-}
-
-.bb-numero {
-  position: absolute;
-  top: 16px;
-  right: 20px;
-  color: var(--bb-numero);
-  font-family: var(--font-sans);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.bb-numero-alerta {
-  color: var(--red-main);
-}
-
-.bb-tarjeta-cabecera {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-  padding-right: 150px;
 }
 
 .bb-icono-tipo {
@@ -609,11 +648,16 @@
   box-shadow: var(--bb-sombra);
 }
 
+/* Columna del resultado: tinta oscura sobre la foto del centro de datos, como el panel del Validador (usuaria, 28 nov.). */
 .bb-lateral {
   display: flex;
   flex-direction: column;
   padding: 30px 26px;
-  background: var(--ink);
+  background:
+    linear-gradient(rgba(22, 22, 27, 0.86), rgba(22, 22, 27, 0.86)),
+    url('../assets/centro-datos.png') 36% center / cover no-repeat;
+  background-color: var(--ink);
+  background-blend-mode: normal, luminosity;
   color: #ffffff;
   font-family: var(--font-sans);
 }
@@ -760,7 +804,7 @@
 
 .bb-fila {
   display: grid;
-  grid-template-columns: 26px 42px minmax(0, 1fr) 230px 205px;
+  grid-template-columns: 52px 42px minmax(0, 1fr) 230px 205px;
   gap: 14px;
   align-items: center;
   margin-bottom: 12px;
@@ -770,12 +814,17 @@
   box-shadow: var(--bb-sombra);
 }
 
+/* Cifra al estilo de los «01 02 03» del resto de Genesis: cursiva, 800, dos dígitos (usuaria, 28 nov.). */
 .bb-fila-numero {
-  color: var(--bb-numero);
+  color: #e3e3ea;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-size: 1.9rem;
+  font-style: italic;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-align: center;
 }
 
 .bb-fila-nombres {
@@ -928,11 +977,6 @@
   .bb-seccion-cuerpo,
   .bb-principal {
     padding: 44px 16px 24px;
-  }
-
-  .bb-tarjeta-cabecera {
-    padding-right: 0;
-    padding-top: 18px;
   }
 
   .bb-tarjeta-pie {

@@ -120,6 +120,50 @@ public class GenesisBuscaAgregado : TSqlFragmentVisitor
     }
 }
 
+// Divisor que ya convierte el 0 en NULL por dentro: SUM(IIF(x = 0, NULL, x)), SUM(CASE WHEN x = 0 THEN NULL …), SUM(NULLIF(x, 0)).
+public class GenesisBuscaCeroANull : TSqlFragmentVisitor
+{
+    public bool Encontrado;
+    private static bool EsNull(ScalarExpression e)
+    {
+        while (e is ParenthesisExpression) e = ((ParenthesisExpression)e).Expression;
+        return e is NullLiteral;
+    }
+    private static bool EsCero(ScalarExpression e)
+    {
+        while (e is ParenthesisExpression) e = ((ParenthesisExpression)e).Expression;
+        decimal valor;
+        return e is Literal && !(e is StringLiteral) && decimal.TryParse(((Literal)e).Value, System.Globalization.NumberStyles.Any,
+            System.Globalization.CultureInfo.InvariantCulture, out valor) && valor == 0;
+    }
+    // igual = true: «x = 0» (el THEN da NULL); igual = false: «x <> 0» (lo demás da NULL).
+    private static bool ComparaConCero(BooleanExpression condicion, bool igual)
+    {
+        while (condicion is BooleanParenthesisExpression) condicion = ((BooleanParenthesisExpression)condicion).Expression;
+        var comparacion = condicion as BooleanComparisonExpression;
+        if (comparacion == null || !(EsCero(comparacion.FirstExpression) || EsCero(comparacion.SecondExpression))) return false;
+        var tipo = comparacion.ComparisonType;
+        return igual ? tipo == BooleanComparisonType.Equals
+            : tipo == BooleanComparisonType.NotEqualToBrackets || tipo == BooleanComparisonType.NotEqualToExclamation;
+    }
+    public override void Visit(IIfCall llamada)
+    {
+        if ((ComparaConCero(llamada.Predicate, true) && EsNull(llamada.ThenExpression))
+            || (ComparaConCero(llamada.Predicate, false) && EsNull(llamada.ElseExpression))) Encontrado = true;
+    }
+    public override void Visit(SearchedCaseExpression caso)
+    {
+        foreach (var cuando in caso.WhenClauses)
+            if (ComparaConCero(cuando.WhenExpression, true) && EsNull(cuando.ThenExpression)) Encontrado = true;
+        if (caso.WhenClauses.Count == 1 && ComparaConCero(caso.WhenClauses[0].WhenExpression, false)
+            && (caso.ElseExpression == null || EsNull(caso.ElseExpression))) Encontrado = true;
+    }
+    public override void Visit(NullIfExpression nulo)
+    {
+        if (EsCero(nulo.SecondExpression)) Encontrado = true;
+    }
+}
+
 public class GenesisVisitante : TSqlFragmentVisitor
 {
     public readonly List<Dictionary<string, object>> Hallazgos = new List<Dictionary<string, object>>();
@@ -1661,6 +1705,10 @@ public class GenesisVisitante : TSqlFragmentVisitor
         if (funcion != null && string.Equals(funcion.FunctionName.Value, "NULLIF", StringComparison.OrdinalIgnoreCase)) return;
         var variableDivisor = divisor as VariableReference;
         if (variableDivisor != null && variablesValidadasEnCero.Contains(variableDivisor.Name)) return;
+        // SUM(IIF(x = 0, NULL, x)): el divisor ya convierte el 0 en NULL por dentro (usuaria, 28 nov.).
+        var ceroANull = new GenesisBuscaCeroANull();
+        divisor.Accept(ceroANull);
+        if (ceroANull.Encontrado) return;
         if (!Contiene(divisor, "@") && !(divisor is ColumnReferenceExpression) && !(divisor is VariableReference) && !(divisor is FunctionCall)
             && !(divisor is BinaryExpression)) return;
         Agregar("DIVISION_SIN_NULLIF", expresion.StartLine, "expresion", Texto(expresion), "divisor", Texto(divisor));

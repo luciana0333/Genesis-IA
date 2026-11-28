@@ -87,3 +87,12 @@ percapita
 moratorio
 moratorios
 moratorias
+# Lenguaje de la Caja: créditos coberturados por los fondos (usuaria, 28 nov.)
+coberturado
+coberturada
+coberturados
+coberturadas
+# Programas y fondos del Estado (usuaria, 28 nov.)
+fogapi
+myperu
+conadis
