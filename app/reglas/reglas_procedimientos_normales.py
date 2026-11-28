@@ -83,7 +83,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "HINT_BLOQUEO_PROHIBIDO": ReglaDiccionario(
         codigo="HINT_BLOQUEO_PROHIBIDO",
-        nombre="Hint de bloqueo prohibido",
+        nombre="Uso de hints de bloqueo",
         severidad="alto",
         descripcion="No se permiten hints que fuerzan al motor a bloquear (UPDLOCK, HOLDLOCK, XLOCK, "
                     "TABLOCK, ROWLOCK, PAGLOCK, READPAST): el motor gestiona los bloqueos.",
@@ -109,7 +109,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "HINT_PLAN_PROHIBIDO": ReglaDiccionario(
         codigo="HINT_PLAN_PROHIBIDO",
-        nombre="Comando que le dice al motor qué hacer",
+        nombre="Uso de hints del optimizador",
         severidad="alto",
         descripcion="No se permiten instrucciones que fuerzan al motor (RECOMPILE, FORCESEEK, OPTION...).",
         alcance="procedimiento",
@@ -239,7 +239,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "SELECT_INTO_PROHIBIDO": ReglaDiccionario(
         codigo="SELECT_INTO_PROHIBIDO",
-        nombre="SELECT INTO prohibido",
+        nombre="Uso de SELECT INTO",
         severidad="alto",
         descripcion="Se crea la tabla temporal con CREATE TABLE y se llena con INSERT INTO.",
         alcance="procedimiento",
@@ -247,7 +247,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "SELECT_ESTRELLA_PROHIBIDO": ReglaDiccionario(
         codigo="SELECT_ESTRELLA_PROHIBIDO",
-        nombre="SELECT estrella prohibido",
+        nombre="Uso de SELECT *",
         severidad="alto",
         descripcion="Las consultas deben indicar sus columnas explícitamente.",
         alcance="procedimiento",
@@ -296,7 +296,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "WAITFOR_DELAY_PROHIBIDO": ReglaDiccionario(
         codigo="WAITFOR_DELAY_PROHIBIDO",
-        nombre="WAITFOR prohibido",
+        nombre="Uso de WAITFOR",
         severidad="alto",
         descripcion="No se permite pausar la ejecución con WAITFOR DELAY o WAITFOR TIME.",
         alcance="procedimiento",
@@ -435,7 +435,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "STUFF_FOR_XML_PATH_PROHIBIDO": ReglaDiccionario(
         codigo="STUFF_FOR_XML_PATH_PROHIBIDO",
-        nombre="STUFF con FOR XML PATH prohibido",
+        nombre="Uso de STUFF y FOR XML PATH",
         severidad="alto",
         descripcion="Se debe reemplazar STUFF(... FOR XML PATH ...) por STRING_AGG o una alternativa equivalente.",
         alcance="procedimiento",
@@ -443,7 +443,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "FN_SPLIT_PROHIBIDO": ReglaDiccionario(
         codigo="FN_SPLIT_PROHIBIDO",
-        nombre="FN_SPLIT prohibido",
+        nombre="Uso de FN_SPLIT",
         severidad="alto",
         descripcion="La función dbo.FN_SPLIT debe reemplazarse por STRING_SPLIT.",
         alcance="procedimiento",
@@ -451,7 +451,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "LTRIM_RTRIM_PROHIBIDO": ReglaDiccionario(
         codigo="LTRIM_RTRIM_PROHIBIDO",
-        nombre="LTRIM(RTRIM(...)) prohibido",
+        nombre="Uso de LTRIM y RTRIM",
         severidad="medio",
         descripcion="Se debe usar TRIM(...) en lugar de anidar LTRIM(RTRIM(...)).",
         alcance="procedimiento",
@@ -487,7 +487,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "ORDER_BY_NUMERICO_PROHIBIDO": ReglaDiccionario(
         codigo="ORDER_BY_NUMERICO_PROHIBIDO",
-        nombre="ORDER BY numérico prohibido",
+        nombre="Uso de ORDER BY numérico",
         severidad="medio",
         descripcion="No se permite ORDER BY 1, ORDER BY 2 o posiciones numéricas; debe ordenarse por columnas explícitas.",
         alcance="procedimiento",
@@ -503,7 +503,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "CATALOGO_SISTEMA_PROHIBIDO": ReglaDiccionario(
         codigo="CATALOGO_SISTEMA_PROHIBIDO",
-        nombre="Catálogo de sistema prohibido",
+        nombre="Consulta de metadatos del sistema",
         severidad="alto",
         descripcion="Los procedimientos normales no deben consultar objetos del catálogo del sistema mediante sys.",
         alcance="procedimiento",
@@ -511,7 +511,7 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "SQL_DINAMICO_PROHIBIDO": ReglaDiccionario(
         codigo="SQL_DINAMICO_PROHIBIDO",
-        nombre="SQL dinámico prohibido",
+        nombre="Uso de SQL dinámico",
         severidad="alto",
         descripcion="No se permite ejecutar SQL dinámico ni consultas dinámicas en procedimientos normales.",
         alcance="procedimiento",

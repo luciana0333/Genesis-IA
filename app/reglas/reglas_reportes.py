@@ -30,7 +30,7 @@ REGLAS_REPORTES = {
     ),
     "HINT_PLAN_PROHIBIDO": ReglaDiccionario(
         codigo="HINT_PLAN_PROHIBIDO",
-        nombre="Comando que le dice al motor qué hacer",
+        nombre="Uso de hints del optimizador",
         severidad="alto",
         descripcion="No se permiten comandos que le dicen al motor cómo ejecutar la consulta (DBCC, FORCESEEK, RECOMPILE, OPTION...); el optimizador decide el mejor plan.",
         alcance="reporte",
@@ -46,7 +46,7 @@ REGLAS_REPORTES = {
     ),
     "HINT_BLOQUEO_PROHIBIDO": ReglaDiccionario(
         codigo="HINT_BLOQUEO_PROHIBIDO",
-        nombre="Hint de bloqueo prohibido",
+        nombre="Uso de hints de bloqueo",
         severidad="alto",
         descripcion="No se permiten hints que bloquean filas o tablas (UPDLOCK, HOLDLOCK, XLOCK, TABLOCK, "
                     "ROWLOCK, PAGLOCK, READPAST): un reporte solo consulta y usa WITH(NOLOCK).",
@@ -132,7 +132,7 @@ REGLAS_REPORTES = {
     ),
     "SELECT_INTO_PROHIBIDO": ReglaDiccionario(
         codigo="SELECT_INTO_PROHIBIDO",
-        nombre="SELECT INTO prohibido",
+        nombre="Uso de SELECT INTO",
         severidad="alto",
         descripcion="Se debe declarar la tabla temporal y luego insertar sus datos.",
         alcance="reporte",
@@ -156,7 +156,7 @@ REGLAS_REPORTES = {
     ),
     "CATALOGO_SISTEMA_PROHIBIDO": ReglaDiccionario(
         codigo="CATALOGO_SISTEMA_PROHIBIDO",
-        nombre="Catálogo de sistema prohibido",
+        nombre="Consulta de metadatos del sistema",
         severidad="alto",
         descripcion="Un procedimiento de reporte no debe consultar catálogos del sistema.",
         alcance="reporte",
@@ -180,7 +180,7 @@ REGLAS_REPORTES = {
     ),
     "SQL_DINAMICO_PROHIBIDO": ReglaDiccionario(
         codigo="SQL_DINAMICO_PROHIBIDO",
-        nombre="SQL dinámico prohibido",
+        nombre="Uso de SQL dinámico",
         severidad="alto",
         descripcion="No se permite ejecutar SQL dinámico ni consultas dinámicas en reportes.",
         alcance="reporte",
@@ -224,7 +224,7 @@ REGLAS_REPORTES = {
     ),
     "WHILE_PROHIBIDO": ReglaDiccionario(
         codigo="WHILE_PROHIBIDO",
-        nombre="WHILE prohibido",
+        nombre="Uso de WHILE",
         severidad="alto",
         descripcion="Un procedimiento de reporte nuevo (CREATE) no debe usar WHILE; en un ALTER no se observa.",
         alcance="reporte",
@@ -267,7 +267,7 @@ REGLAS_REPORTES = {
     ),
     "WAITFOR_DELAY_PROHIBIDO": ReglaDiccionario(
         codigo="WAITFOR_DELAY_PROHIBIDO",
-        nombre="WAITFOR prohibido",
+        nombre="Uso de WAITFOR",
         severidad="alto",
         descripcion="Un reporte no debe pausar su ejecución con WAITFOR DELAY o WAITFOR TIME.",
         alcance="reporte",
@@ -385,7 +385,7 @@ REGLAS_REPORTES = {
     ),
     "ORDER_BY_NUMERICO_PROHIBIDO": ReglaDiccionario(
         codigo="ORDER_BY_NUMERICO_PROHIBIDO",
-        nombre="ORDER BY numérico prohibido",
+        nombre="Uso de ORDER BY numérico",
         severidad="medio",
         descripcion="No se ordena por posición (ORDER BY 1, 2); se escribe el nombre de la columna.",
         alcance="reporte",
