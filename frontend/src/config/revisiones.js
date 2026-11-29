@@ -108,6 +108,11 @@ export const REVISIONES = {
       etiqueta: 'Índices de la tabla',
       ayuda: 'Pega aquí los CREATE INDEX de la tabla, si el script los trae.',
     },
+    // Barra plegada «Añadir esquema» (usuaria, 29 nov.): el esquema llega aparte, en su propia carpeta.
+    esquema: {
+      etiqueta: 'Esquema',
+      ayuda: 'Si el cambio crea un esquema nuevo, pega aquí su CREATE SCHEMA.',
+    },
     ejemplo: { sql: SQL_TABLA, diccionario: '', indices: INDICES_TABLA, nombre: 'CLICKTOPAY.Cliente' },
     demo: { sql: DEMO_TABLA, diccionario: '', indices: DEMO_INDICES, nombre: 'TB_cliente_datos' },
   },
@@ -129,6 +134,7 @@ export function construirSolicitud(tipoRevision, campos) {
     sqlObject: campos.sqlObject,
     dictScript: campos.dictScript,
     indicesScript: campos.indicesScript ?? '',
+    esquemaScript: campos.esquemaScript ?? '',
     esDbcmaica: campos.esDbcmaica,
     esDelMotor: Boolean(campos.esDelMotor),
   };

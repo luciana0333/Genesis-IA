@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
+from app.analizadores.punto_y_coma import REGLA as REGLA_PUNTO_Y_COMA, punto_y_coma_repetido
 from app.analizadores.diccionario_agrupar import agrupar, con_elemento
 from app.analizadores.ortografia import (
     disponible as diccionario_disponible, errores_en_nombre, es_palabra_valida, separar_palabras,
@@ -995,6 +996,8 @@ def verificar_tabla(texto_sql: str, es_dbcmaica: bool = False) -> List[Hallazgo]
     Con una sola tabla, las reglas repetidas se juntan como siempre. Con varias, cada regla se
     reporta una sola vez para todo el script, indicando la tabla de cada caso.
     """
+    # «;;» (usuaria, 29 nov.): sobre el script tal como se pegó, para que las líneas coincidan.
+    repetido = punto_y_coma_repetido(texto_sql, REGLAS_TABLAS[REGLA_PUNTO_Y_COMA].severidad)
     # Una tabla creada dos veces se avisa una vez y se revisa solo su primera copia.
     texto_sql, repetidas = quitar_creaciones_repetidas(texto_sql, "tabla")
     duplicada = hallazgo_repetidos(
@@ -1009,7 +1012,7 @@ def verificar_tabla(texto_sql: str, es_dbcmaica: bool = False) -> List[Hallazgo]
         hallazgos = _agrupar_entre_tablas(hallazgos)
     else:
         hallazgos = agrupar(hallazgos, _PLANTILLAS_AGRUPADAS)
-    return ([duplicada] if duplicada else []) + hallazgos
+    return ([duplicada] if duplicada else []) + hallazgos + ([repetido] if repetido else [])
 
 
 # Reglas de la tabla (no de una columna): su elemento ya nombra la tabla.

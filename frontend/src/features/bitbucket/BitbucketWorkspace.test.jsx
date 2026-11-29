@@ -77,24 +77,26 @@ describe('BitbucketWorkspace', () => {
     expect(screen.getByRole('heading', { name: 'Archivos encontrados' })).toBeInTheDocument();
 
     // Hay un archivo dudoso: no se puede revisar hasta responder.
-    const revisar = screen.getByRole('button', { name: /Revisar 5 archivos/ });
+    const revisar = screen.getByRole('button', { name: /Revisar 6 archivos/ });
     expect(revisar).toBeDisabled();
     expect(screen.getByText('Falta responder 1 archivo.')).toBeInTheDocument();
     await usuario.click(screen.getByRole('button', { name: 'Reporte', pressed: false }));
-    await usuario.click(screen.getByRole('button', { name: /Revisar 6 archivos/ }));
+    await usuario.click(screen.getByRole('button', { name: /Revisar 7 archivos/ }));
 
-    // 2 tablas (crítica + alta) y 4 archivos con una baja.
+    // 2 tablas y el esquema (crítica + alta en Tablas) y 4 archivos con una baja.
     expect(await screen.findByText('Requiere corrección')).toBeInTheDocument();
-    expect(document.querySelector('.bb-total')).toHaveTextContent('8');
+    expect(document.querySelector('.bb-total')).toHaveTextContent('10');
     const filas = screen.getAllByRole('listitem').filter((li) => li.classList.contains('bb-fila'));
-    expect(filas).toHaveLength(6);
+    expect(filas).toHaveLength(7);
     expect(filas[0]).toHaveTextContent('Tabla');
-    expect(fetch.mock.calls.filter(([ruta]) => ruta === '/api/analizar')).toHaveLength(6);
+    expect(fetch.mock.calls.filter(([ruta]) => ruta === '/api/analizar')).toHaveLength(7);
 
     // El diccionario se mandó con su tabla, y el dudoso como reporte.
     const pedidos = fetch.mock.calls.filter(([ruta]) => ruta === '/api/analizar').map(([, p]) => JSON.parse(p.body));
     expect(pedidos.find((p) => p.tipoRevision === 'tabla')).toMatchObject({ sqlObject: expect.stringContaining('CREATE TABLE CLICKTOPAY.Cliente') });
     expect(pedidos.find((p) => p.tipoRevision === 'reporte' && p.sqlObject.includes('PA_Cliente_Sel_PorId'))).toBeTruthy();
+    // El esquema se revisa en Tablas (usuaria, 29 nov.).
+    expect(pedidos.find((p) => p.tipoRevision === 'tabla_estructura' && p.esquemaScript?.includes('CREATE SCHEMA') && !p.sqlObject)).toBeTruthy();
     // Los índices de TB_cliente_datos van en la cajita de índices de su tabla.
     expect(pedidos.find((p) => p.tipoRevision === 'tabla_estructura' && p.sqlObject.includes('TB_cliente_datos')).indicesScript)
       .toContain('CREATE INDEX idx_cliente');

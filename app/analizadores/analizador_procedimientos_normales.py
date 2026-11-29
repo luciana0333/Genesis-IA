@@ -42,6 +42,7 @@ from app.analizadores.drop_table_if_exists import (
 )
 from app.analizadores.openjson_collate import collates_en_openjson, dentro_de_openjson, mensaje_collate_openjson
 from app.analizadores.sql_order_by import order_by_por_posicion
+from app.analizadores.punto_y_coma import REGLA as REGLA_PUNTO_Y_COMA, punto_y_coma_repetido
 from app.analizadores.parametros_prefijo import (
     mensaje_parametros_sin_prefijo, mensaje_variables_sin_prefijo, parametros_sin_prefijo, variables_sin_prefijo,
 )
@@ -2229,6 +2230,10 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -
     hallazgos.extend(_validar_comentarios(texto_sql))
     hallazgos.extend(_validar_variables(texto_sql, limpio))
     hallazgos.extend(_validar_variables_de_tabla(texto_sql, limpio))
+    # «;;» (usuaria, 29 nov.): SQL Server lo acepta, pero ensucia el código; baja.
+    repetido = punto_y_coma_repetido(texto_sql, REGLAS_PROCEDIMIENTOS_NORMALES[REGLA_PUNTO_Y_COMA].severidad)
+    if repetido:
+        hallazgos.append(repetido)
     if es_del_motor:
         hallazgos = [h for h in hallazgos if h.regla != "SELECT_ESTRELLA_PROHIBIDO"]
     # Las reglas desactivadas en el catálogo no se reportan.

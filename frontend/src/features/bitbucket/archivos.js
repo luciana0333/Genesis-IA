@@ -43,7 +43,7 @@ export const TIPOS = {
   procedimiento: { etiqueta: 'Procedimiento', icono: 'codigo', modulos: ['procedimiento', 'reporte'] },
   reporte: { etiqueta: 'Reporte', icono: 'codigo', modulos: ['reporte', 'procedimiento'] },
   funcion: { etiqueta: 'Función', icono: 'codigo', modulos: [] },
-  esquema: { etiqueta: 'Esquema', icono: 'otro', modulos: [] },
+  esquema: { etiqueta: 'Esquema', icono: 'tabla', modulos: ['tabla'] },
   datos: { etiqueta: 'Script de datos', icono: 'otro', modulos: [] },
   otro: { etiqueta: 'Otro script', icono: 'otro', modulos: [] },
 };
@@ -67,7 +67,7 @@ export function carpetaArchivo(ruta) {
  *   'confirmar' → dudoso y sin respuesta todavía
  *   'adjunto'   → índices que se revisan junto con su tabla
  *   'omitido'   → la usuaria eligió no revisarlo
- *   'sinReglas' → esquemas, datos, funciones sin diccionario y otros scripts
+ *   'sinReglas' → datos, funciones sin diccionario y otros scripts (los esquemas van a Tablas, 29 nov.)
  *   'eliminado' → el archivo se borró en el cambio
  */
 export function situacion(archivo, eleccion) {
@@ -100,6 +100,11 @@ export function armarRevision(archivo, modulo, archivos) {
     esDbcmaica: false,
     esDelMotor: false,
   };
+
+  if (modulo === 'tabla' && archivo.tipo === 'esquema') {
+    // El esquema llega en su propia carpeta: va a la cajita «Esquema» de Tablas, no a la de la tabla (29 nov.).
+    return { modulo, tipoRevision: destino.tipoRevision, campos: { ...base, sqlObject: '', esquemaScript: archivo.contenido } };
+  }
 
   if (modulo === 'tabla') {
     // Los CREATE INDEX de la tabla que vienen en otro archivo van en la cajita de índices.
