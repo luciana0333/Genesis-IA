@@ -23,6 +23,10 @@ from app.analizadores.siglas import aprobar_sigla, significado as significado_si
 from app.analizadores.planes_ejecucion.lote import MAXIMO_POR_ARCHIVO, MAXIMO_POR_ARCHIVO_MB, analizar_lote
 from app.analizadores.scriptdom import LECTOR_SCRIPTDOM, validar_estructura
 from app.analizadores.validador_en_modulos import validar_para_modulo
+from app.bitbucket.cliente import ClienteBitbucket, ErrorBitbucket
+from app.bitbucket.credencial import SinCredencial, leer_credencial
+from app.bitbucket.enlace import EnlaceInvalido, leer_enlace
+from app.bitbucket.servicio import leer_cambio
 
 
 # Compilación de producción del frontend React (cd frontend && npm run build).
@@ -120,6 +124,9 @@ class GenesisHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/api/validar-sql':
             self._validar_sql()
+            return
+        if parsed.path == '/api/bitbucket/leer':
+            self._leer_bitbucket()
             return
         if parsed.path != '/api/analizar':
             self.send_error(404, 'Ruta no encontrada')
@@ -252,6 +259,49 @@ class GenesisHandler(SimpleHTTPRequestHandler):
             ],
         })
 
+    def _pedido_local(self) -> bool:
+        """
+        La lectura de Bitbucket usa el token guardado en esta PC: solo la puede pedir esta misma PC, desde la pantalla
+        de Genesis. Así otra PC de la red o una página web cualquiera no pueden leer el repositorio con ese token.
+        """
+        if self.client_address[0] not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            return False
+        origen = self.headers.get('Origin')
+        if origen and urlsplit(origen).hostname not in ('localhost', '127.0.0.1', '[::1]', '::1'):
+            return False
+        return (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() == 'application/json'
+
+    def _leer_bitbucket(self):
+        # Sin cabeceras CORS: esta respuesta trae código del repositorio y solo la puede leer Genesis.
+        if not self._pedido_local():
+            self._send_json({'error': 'La lectura de Bitbucket solo se puede pedir desde Genesis en esta PC.'},
+                            status=403, cors=False)
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(length).decode('utf-8') if length > 0 else '{}')
+            enlace = leer_enlace(payload.get('enlace') if isinstance(payload, dict) else None)
+        except EnlaceInvalido as exc:
+            self._send_json({'error': str(exc)}, status=400, cors=False)
+            return
+        except Exception:
+            self._send_json({'error': 'JSON inválido'}, status=400, cors=False)
+            return
+        try:
+            resultado = leer_cambio(enlace, ClienteBitbucket(leer_credencial()))
+        except SinCredencial as exc:
+            self._send_json({'error': str(exc)}, status=503, cors=False)
+            return
+        except ErrorBitbucket as exc:
+            # Nunca 404 hacia la pantalla: ahí 404 significa «el servidor no tiene la conexión».
+            self._send_json({'error': str(exc)}, status=502, cors=False)
+            return
+        except Exception as exc:  # pragma: no cover - red de seguridad
+            self._send_json({'error': f'No se pudo leer el link de Bitbucket: {type(exc).__name__}.'},
+                            status=500, cors=False)
+            return
+        self._send_json(resultado, cors=False)
+
     def _aprobar_sigla(self):
         """Guarda una sigla aprobada desde la pantalla en el glosario de esta PC."""
         try:
@@ -366,14 +416,15 @@ class GenesisHandler(SimpleHTTPRequestHandler):
             return
         self._send_json(resultado)
 
-    def _send_json(self, payload, status=200):
+    def _send_json(self, payload, status=200, cors=True):
         body = json.dumps(payload).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        if cors:
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type')
         self.end_headers()
         try:
             self.wfile.write(body)
