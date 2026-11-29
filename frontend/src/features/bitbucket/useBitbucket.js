@@ -13,7 +13,7 @@ const SIN_CONEXION_BITBUCKET = 'La conexión con Bitbucket todavía no está act
  * Estado de la pestaña Bitbucket.
  *
  * paso: 'enlace' (paso 1) → 'lista' (paso 2) → 'resultado' (paso 3)
- * lectura.estado: 'inicial' | 'leyendo' | 'error'
+ * lectura.estado: 'inicial' | 'leyendo' | 'error' | 'sinToken' (con lectura.comando para guardar el token)
  * resultados[id]: { estado: 'revisando' | 'listo' | 'error', conteo, total, mensaje, revision }
  */
 export function useBitbucket() {
@@ -57,6 +57,11 @@ export function useBitbucket() {
       cargarCambio(datos);
     } catch (error) {
       if (esCancelacion(error)) return;
+      // La PC aún no tiene guardado el token: aviso con el comando para copiar (no es un error).
+      if (error.datos?.codigo === 'sin_token') {
+        setLectura({ estado: 'sinToken', mensaje: error.message, comando: error.datos.comando });
+        return;
+      }
       // 404: el servidor todavía no tiene la conexión con Bitbucket.
       setLectura({ estado: 'error', mensaje: error.estado === 404 ? SIN_CONEXION_BITBUCKET : error.message });
     }

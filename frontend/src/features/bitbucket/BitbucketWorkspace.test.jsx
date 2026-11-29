@@ -41,10 +41,31 @@ describe('BitbucketWorkspace', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(revisionSimulada);
     render(<BitbucketWorkspace />);
 
-    await usuario.type(screen.getByLabelText('Link de Bitbucket'), 'https://bitbucket.org/cajaica/objetos-base-de-datos/pull-requests/129');
+    // Se pega (como lo hace la usuaria): escribir letra por letra pasa los 5 s con todas las pruebas juntas.
+    await usuario.click(screen.getByLabelText('Link de Bitbucket'));
+    await usuario.paste('https://bitbucket.org/cajaica/objetos-base-de-datos/pull-requests/129');
     await usuario.click(screen.getByRole('button', { name: /Leer archivos/ }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('todavía no está activa');
+  });
+
+  it('si la PC no tiene el token, muestra el aviso con el comando para copiar (no un error)', async () => {
+    const usuario = userEvent.setup();
+    const comando = 'cmdkey /generic:Genesis-Bitbucket /user:tucorreo@cajaica.pe /pass';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(respuesta({ error: 'Falta el token', codigo: 'sin_token', comando }, 503));
+    render(<BitbucketWorkspace />);
+
+    // Se pega (como lo hace la usuaria): escribir letra por letra pasa los 5 s con todas las pruebas juntas.
+    await usuario.click(screen.getByLabelText('Link de Bitbucket'));
+    await usuario.paste('https://bitbucket.org/cajaica/objetos-base-de-datos/pull-requests/265');
+    await usuario.click(screen.getByRole('button', { name: /Leer archivos/ }));
+
+    const aviso = await screen.findByRole('status');
+    expect(aviso).toHaveTextContent('Falta conectar esta PC con Bitbucket');
+    expect(aviso).toHaveTextContent(comando);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Link de Bitbucket')).toHaveAttribute('aria-invalid', 'false');
+    expect(within(aviso).getByRole('button', { name: /Copiar/ })).toBeInTheDocument();
   });
 
   it('recorrido completo con el ejemplo: confirmar, revisar, resumen ordenado y abrir en el módulo', async () => {

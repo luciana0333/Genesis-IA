@@ -24,7 +24,7 @@ from app.analizadores.planes_ejecucion.lote import MAXIMO_POR_ARCHIVO, MAXIMO_PO
 from app.analizadores.scriptdom import LECTOR_SCRIPTDOM, validar_estructura
 from app.analizadores.validador_en_modulos import validar_para_modulo
 from app.bitbucket.cliente import ClienteBitbucket, ErrorBitbucket
-from app.bitbucket.credencial import SinCredencial, leer_credencial
+from app.bitbucket.credencial import COMANDO_GUARDAR, SinCredencial, leer_credencial
 from app.bitbucket.enlace import EnlaceInvalido, leer_enlace
 from app.bitbucket.servicio import leer_cambio
 
@@ -290,7 +290,11 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         try:
             resultado = leer_cambio(enlace, ClienteBitbucket(leer_credencial()))
         except SinCredencial as exc:
-            self._send_json({'error': str(exc)}, status=503, cors=False)
+            respuesta = {'error': str(exc)}
+            if exc.falta_token:
+                # La pantalla arma el aviso «Falta conectar esta PC» con el comando listo para copiar.
+                respuesta.update({'codigo': 'sin_token', 'comando': COMANDO_GUARDAR})
+            self._send_json(respuesta, status=503, cors=False)
             return
         except ErrorBitbucket as exc:
             # Nunca 404 hacia la pantalla: ahí 404 significa «el servidor no tiene la conexión».
