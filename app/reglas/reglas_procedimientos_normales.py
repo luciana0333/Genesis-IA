@@ -377,6 +377,15 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    # Usuaria, 29 nov.: SQL Server acepta «;;» (lo probó en SQLEXPRESS), pero es desorden del código: baja.
+    "PUNTO_Y_COMA_REPETIDO": ReglaDiccionario(
+        codigo="PUNTO_Y_COMA_REPETIDO",
+        nombre="Punto y coma repetido",
+        severidad="bajo",
+        descripcion="Cada instrucción termina con un solo punto y coma; el segundo (;;) no hace nada.",
+        alcance="procedimiento",
+        activo=True,
+    ),
     "TRANSACCION_SIN_COMMIT": ReglaDiccionario(
         codigo="TRANSACCION_SIN_COMMIT",
         nombre="Transacción sin COMMIT",

@@ -34,8 +34,6 @@ export function BarraNavegacion({ vistaActiva, tema, onAlternarTema }) {
         <div className="navbar-container">
           <a className="brand" href="#/diccionarios" aria-label="CAJA ICA · Inicio">
             <img className="brand-logo" src={logoCajaIca} alt="CAJA ICA" width="289" height="58" />
-            <span className="brand-divider" aria-hidden="true" />
-            <span className="brand-product">Genesis</span>
           </a>
 
           <nav className="nav-links" aria-label="Tipos de revisión">

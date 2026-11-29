@@ -256,6 +256,33 @@ describe('App', () => {
     expect(marcadas(tabla)).toEqual([]);
   });
 
+  it('Tablas: «Añadir esquema» abre su cajita, lo manda aparte y sus observaciones van a la pestaña «Esquema»', async () => {
+    const usuario = userEvent.setup();
+    const fetchMock = mockRespuesta({
+      hallazgos: [
+        { linea: 1, origen: 'reglas_estaticas', severidad: 'alto', regla: 'ESQUEMA_SQL_DINAMICO', mensaje: 'Detalle.', seccion: 'esquema' },
+      ],
+    });
+    render(<App />);
+    await irA('tablas');
+
+    // Oculto hasta que se necesita.
+    expect(screen.queryByLabelText(/^Esquema/)).not.toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: /Añadir esquema/ }));
+    const esquema = screen.getByLabelText(/^Esquema/);
+    await usuario.click(esquema);
+    await usuario.paste("EXEC('CREATE SCHEMA PRODUCTOS')");
+    await usuario.click(screen.getByRole('button', { name: 'Ejecutar revisión' }));
+
+    const cuerpo = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(cuerpo.esquemaScript).toBe("EXEC('CREATE SCHEMA PRODUCTOS')");
+    expect(await screen.findByRole('tab', { name: /Esquema/ })).toBeInTheDocument();
+
+    // «Quitar» la vuelve a ocultar.
+    await usuario.click(within(screen.getByLabelText(/^Esquema/).closest('.field-card')).getByRole('button', { name: /Quitar/ }));
+    expect(screen.queryByLabelText(/^Esquema/)).not.toBeInTheDocument();
+  }, 15000);
+
   it('ejecuta la revisión, envía el payload correcto y pinta los hallazgos', async () => {
     const usuario = userEvent.setup();
     const fetchMock = mockRespuesta({

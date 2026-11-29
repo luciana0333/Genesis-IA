@@ -45,13 +45,14 @@ EQUIVALENTES = {
 }
 
 
-def _cajitas(tipo: str, sql: str, diccionario: str, indices: str) -> List[tuple]:
+def _cajitas(tipo: str, sql: str, diccionario: str, indices: str, esquema: str = "") -> List[tuple]:
     """(seccion, texto) de cada cajita que se valida; la principal no lleva sección."""
     cajitas = [(None, sql)]
     if tipo in ("tabla", "procedimiento", "funcion"):
         cajitas.append(("diccionario", diccionario))
     if tipo == "tabla_estructura":
         cajitas.append(("indices", indices))
+        cajitas.append(("esquema", esquema))
     return [(seccion, texto) for seccion, texto in cajitas if (texto or "").strip()]
 
 
@@ -125,7 +126,7 @@ def _partes_a_validar(tipo: str, texto: str) -> List[tuple]:
 
 
 def validar_para_modulo(tipo: str, sql: str, diccionario: str = "", indices: str = "",
-                        buenas_practicas: Optional[List[Hallazgo]] = None) -> Optional[Dict]:
+                        buenas_practicas: Optional[List[Hallazgo]] = None, esquema: str = "") -> Optional[Dict]:
     """
     {disponible, alcance, hallazgos} del validador para la revisión de un módulo, o
     {disponible: False, motivo} si esta PC no tiene ScriptDom. None si el tipo de revisión no lleva validador.
@@ -135,7 +136,7 @@ def validar_para_modulo(tipo: str, sql: str, diccionario: str = "", indices: str
         return None
     reglas_caja = {hallazgo.regla for hallazgo in buenas_practicas or []}
     hallazgos: List[Hallazgo] = []
-    for seccion, texto in _cajitas(tipo, sql, diccionario, indices):
+    for seccion, texto in _cajitas(tipo, sql, diccionario, indices, esquema):
         partes = _partes_a_validar(tipo, texto) if seccion is None else [(texto, texto, None)]
         for a_validar, original, tope in partes:
             encontrados = validar_estructura(a_validar)

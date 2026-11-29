@@ -11,7 +11,7 @@ function camposDeEjemplo(tipoRevision, base) {
   const { ejemplo } = REVISIONES[tipoRevision];
   return {
     ...base, objetoNombre: ejemplo.nombre ?? base.objetoNombre, sqlObject: ejemplo.sql,
-    dictScript: ejemplo.diccionario, indicesScript: ejemplo.indices ?? '',
+    dictScript: ejemplo.diccionario, indicesScript: ejemplo.indices ?? '', esquemaScript: '',
   };
 }
 
@@ -21,7 +21,7 @@ function camposDeDemo(tipoRevision, base) {
   const script = demo ?? ejemplo;
   return {
     ...base, objetoNombre: script.nombre ?? base.objetoNombre, sqlObject: script.sql,
-    dictScript: script.diccionario, indicesScript: script.indices ?? '',
+    dictScript: script.diccionario, indicesScript: script.indices ?? '', esquemaScript: '',
   };
 }
 
@@ -34,7 +34,10 @@ export function useAuditoria(tipoInicial, traspaso = null) {
   // Con un traspaso de Bitbucket («Abrir en …») se arranca con su código en vez del ejemplo.
   const [tipoRevision, setTipoRevision] = useState(traspaso?.tipoRevision ?? tipoInicial);
   const [campos, setCampos] = useState(() => (traspaso
-    ? { objetoNombre: '', dictScript: '', indicesScript: '', esDbcmaica: false, esDelMotor: false, ...traspaso.campos }
+    ? {
+      objetoNombre: '', dictScript: '', indicesScript: '', esquemaScript: '', esDbcmaica: false, esDelMotor: false,
+      ...traspaso.campos,
+    }
     : camposDeEjemplo(tipoInicial, { objetoNombre: NOMBRE_OBJETO_INICIAL, esDbcmaica: false, esDelMotor: false })));
   const [resultado, setResultado] = useState(RESULTADO_INICIAL);
   const { ejecutar, cancelar } = useSolicitudCancelable();
@@ -59,7 +62,9 @@ export function useAuditoria(tipoInicial, traspaso = null) {
 
   const limpiar = useCallback(() => {
     cancelar();
-    setCampos({ objetoNombre: '', sqlObject: '', dictScript: '', indicesScript: '', esDbcmaica: false, esDelMotor: false });
+    setCampos({
+      objetoNombre: '', sqlObject: '', dictScript: '', indicesScript: '', esquemaScript: '', esDbcmaica: false, esDelMotor: false,
+    });
     setResultado(RESULTADO_INICIAL);
   }, [cancelar]);
 
@@ -68,8 +73,9 @@ export function useAuditoria(tipoInicial, traspaso = null) {
    * `sinDiccionario`: el usuario confirmó revisar aunque no pegó el diccionario.
    */
   const revisar = useCallback(async (camposARevisar = campos, { sinDiccionario = false } = {}) => {
-    // En Tablas basta con los índices: pueden ser de una tabla que ya existe.
-    const soloIndices = REVISIONES[tipoRevision].indices && (camposARevisar.indicesScript ?? '').trim();
+    // En Tablas basta con los índices (de una tabla que ya existe) o con el esquema, que llega aparte.
+    const soloIndices = REVISIONES[tipoRevision].indices
+      && ((camposARevisar.indicesScript ?? '').trim() || (camposARevisar.esquemaScript ?? '').trim());
     if (!camposARevisar.sqlObject.trim() && !soloIndices) {
       setResultado({ estado: 'error', hallazgos: [], mensaje: 'Completa el SQL del objeto para iniciar la revisión.' });
       return;

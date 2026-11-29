@@ -247,4 +247,23 @@ REGLAS_TABLAS = {
         alcance="tabla",
         activo=True,
     ),
+    # --- Esquema (CREATE SCHEMA, usuaria 29 nov.): solo estas tres; el nombre, el GO y lo demás no se observan.
+    "ESQUEMA_METADATOS_SISTEMA": _regla(
+        "ESQUEMA_METADATOS_SISTEMA", "Consulta de metadatos del sistema", "alto",
+        "El script del esquema no consulta tablas internas de SQL Server (sys.schemas, sys.objects…) para ver si "
+        "ya existe.",
+    ),
+    "ESQUEMA_SQL_DINAMICO": _regla(
+        "ESQUEMA_SQL_DINAMICO", "Uso de SQL dinámico", "alto",
+        "El esquema se crea con CREATE SCHEMA directo, no armado como texto con EXEC o sp_executesql.",
+    ),
+    "ESQUEMA_TRANSACCION_INCOMPLETA": _regla(
+        "ESQUEMA_TRANSACCION_INCOMPLETA", "Transacción sin COMMIT o ROLLBACK", "alto",
+        "Si el script del esquema abre una transacción (BEGIN TRANSACTION), debe tener su COMMIT y su ROLLBACK.",
+    ),
+    # Usuaria, 29 nov.: SQL Server acepta «;;» (lo probó en SQLEXPRESS), pero es desorden: baja. Tabla, índices y esquema.
+    "PUNTO_Y_COMA_REPETIDO": _regla(
+        "PUNTO_Y_COMA_REPETIDO", "Punto y coma repetido", "bajo",
+        "Cada instrucción termina con un solo punto y coma; el segundo (;;) no hace nada.",
+    ),
 }

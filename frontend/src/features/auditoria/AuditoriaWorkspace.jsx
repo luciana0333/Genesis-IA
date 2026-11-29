@@ -3,7 +3,7 @@ import { Boton } from '../../components/Boton';
 import { EditorCodigo } from '../../components/EditorCodigo';
 import { EncabezadoSeccion } from '../../components/EncabezadoSeccion';
 import {
-  IconoAgregar, IconoBaseDatos, IconoCerrar, IconoEjecutar, IconoGlobo, IconoLimpiar, IconoMotor, IconoNegocio,
+  IconoAgregar, IconoBaseDatos, IconoCapas, IconoCerrar, IconoEjecutar, IconoGlobo, IconoLimpiar, IconoMotor, IconoNegocio,
   IconoRestaurar, IconoSeveridadMedia,
 } from '../../components/Iconos';
 import { PanelHallazgos } from '../../components/PanelHallazgos';
@@ -98,12 +98,21 @@ export function AuditoriaWorkspace({ vista }) {
     actualizarCampo('indicesScript', '');
     setIndicesAbiertos(false);
   };
+  // Esquema (Tablas, usuaria 29 nov.): oculto hasta «Añadir esquema»; llega aparte, en su propia carpeta.
+  const tieneEsquema = Boolean(revision.esquema);
+  const [esquemaAbierto, setEsquemaAbierto] = useState(false);
+  const mostrarEsquema = tieneEsquema && (esquemaAbierto || Boolean((campos.esquemaScript ?? '').trim()));
+  const quitarEsquema = () => {
+    actualizarCampo('esquemaScript', '');
+    setEsquemaAbierto(false);
+  };
   const contarLineas = (texto = '') => (texto.trim() ? texto.split('\n').length : 0);
   const lineasSql = contarLineas(campos.sqlObject);
   const lineasDiccionario = tieneDiccionario ? contarLineas(campos.dictScript) : 0;
   const lineasIndices = tieneIndices ? contarLineas(campos.indicesScript) : 0;
-  const hayCodigo = lineasSql > 0 || lineasIndices > 0;
-  const lineasSegunda = tieneDiccionario ? lineasDiccionario : lineasIndices;
+  const lineasEsquema = tieneEsquema ? contarLineas(campos.esquemaScript) : 0;
+  const hayCodigo = lineasSql > 0 || lineasIndices > 0 || lineasEsquema > 0;
+  const lineasSegunda = tieneDiccionario ? lineasDiccionario : lineasIndices + lineasEsquema;
   const resumenLineas = lineasSql && lineasSegunda ? `${lineasSql} + ${lineasSegunda} líneas` : `${lineasSql || lineasSegunda} líneas`;
   const cargando = resultado.estado === 'cargando';
   // Ventana «Falta el diccionario»: se pegó el objeto pero no su documentación.
@@ -130,7 +139,7 @@ export function AuditoriaWorkspace({ vista }) {
   const [marcaPedida, setMarca] = useState(null);
   const marca = marcaPedida?.resultado === resultado ? marcaPedida : null;
   // Cajita de la línea de cada observación: sin sección es el código principal; «general» no apunta a una línea.
-  const CAJITAS = { objeto: 'objeto', diccionario: 'diccionario', indices: 'indices' };
+  const CAJITAS = { objeto: 'objeto', diccionario: 'diccionario', indices: 'indices', esquema: 'esquema' };
   const verEnCodigo = (seccion, lineas, recorrido = null, hallazgo = null) => {
     // La clave cambia en cada clic, para volver a llevar a la línea aunque sea la misma.
     setMarca((anterior) => ({
@@ -358,6 +367,48 @@ export function AuditoriaWorkspace({ vista }) {
               </TarjetaEditor>
             )}
 
+            {tieneEsquema && !mostrarEsquema && (
+              <button type="button" className="agregar-esquema" onClick={() => setEsquemaAbierto(true)}>
+                <span className="agregar-esquema-banda" aria-hidden="true"><IconoCapas /></span>
+                <span className="agregar-esquema-texto">
+                  <strong>Añadir esquema</strong>
+                  <span>Opcional. Úsalo solo si el cambio trae un <code>CREATE SCHEMA</code>.</span>
+                </span>
+                <span className="agregar-esquema-accion" aria-hidden="true"><IconoAgregar />Añadir</span>
+              </button>
+            )}
+
+            {mostrarEsquema && (
+              <TarjetaEditor
+                className="field-card-full field-card-esquema"
+                numero={2}
+                etiqueta={revision.esquema.etiqueta}
+                htmlFor={`${ids}-esquema`}
+                estado="Opcional"
+                requerido={false}
+                ayuda={revision.esquema.ayuda}
+                acciones={
+                  <button type="button" className="link-btn" onClick={quitarEsquema} title="Quitar el esquema de la revisión">
+                    <IconoCerrar />
+                    Quitar
+                  </button>
+                }
+              >
+                <EditorCodigo
+                  id={`${ids}-esquema`}
+                  valor={campos.esquemaScript ?? ''}
+                  onCambiar={(valor) => {
+                    setMarca(null);
+                    actualizarCampo('esquemaScript', valor);
+                  }}
+                  marcadas={marcadasEn('esquema')}
+                  enfocar={enfocarEn('esquema')}
+                  filas={3}
+                  placeholder="CREATE SCHEMA ..."
+                />
+              </TarjetaEditor>
+            )}
+
             {tieneIndices && !mostrarIndices && (
               <button type="button" className="agregar-indices" onClick={() => setIndicesAbiertos(true)}>
                 <span className="agregar-indices-icono" aria-hidden="true"><IconoAgregar /></span>
@@ -368,7 +419,7 @@ export function AuditoriaWorkspace({ vista }) {
             {mostrarIndices && (
               <TarjetaEditor
                 className="field-card-full field-card-indices"
-                numero={2}
+                numero={mostrarEsquema ? 3 : 2}
                 etiqueta={revision.indices.etiqueta}
                 htmlFor={`${ids}-indices`}
                 estado="Opcional"

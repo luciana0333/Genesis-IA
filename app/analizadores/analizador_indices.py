@@ -24,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from app.analizadores.punto_y_coma import REGLA as REGLA_PUNTO_Y_COMA, punto_y_coma_repetido
 from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
 from app.reglas.reglas_tablas import REGLAS_TABLAS
 
@@ -268,7 +269,10 @@ def verificar_indices(texto_indices: str, texto_tabla: str = "") -> List[Hallazg
     ]
     hallazgos.extend(duplicados)
     hallazgos = _juntar_nombres(_juntar_tablas_existentes(sorted(hallazgos, key=lambda h: h.linea)))
-    return _juntar_include_extenso(_juntar_prefijos(hallazgos))
+    hallazgos = _juntar_include_extenso(_juntar_prefijos(hallazgos))
+    # «;;» en la cajita de índices (usuaria, 29 nov.): baja, con las líneas de esa cajita.
+    repetido = punto_y_coma_repetido(texto, REGLAS_TABLAS[REGLA_PUNTO_Y_COMA].severidad, seccion="indices")
+    return hallazgos + [repetido] if repetido else hallazgos
 
 
 def _juntar_nombres(hallazgos: List[Hallazgo]) -> List[Hallazgo]:

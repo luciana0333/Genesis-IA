@@ -91,7 +91,7 @@ const DESCRIPCION_RIESGOS = 'Se identificaron hallazgos que Genesis evaluó y cl
   + 'correspondientes antes del pase a producción.';
 
 // Cajitas secundarias del formulario: la línea del hallazgo es de esa cajita.
-const SECCIONES = { indices: 'Índices' };
+const SECCIONES = { indices: 'Índices', esquema: 'Esquema' };
 
 function textoParaCopiar(hallazgo, mostrarLinea) {
   const severidad = etiquetaSeveridad(normalizarSeveridad(hallazgo.severidad));
@@ -376,14 +376,18 @@ export function PanelHallazgos({
     ? delValidador.filter((hallazgo) => normalizarSeveridad(hallazgo.severidad) === 'critico')
     : [];
 
-  // Si hay hallazgos de los índices (Tablas), se separan en pestañas «Tabla | Índices».
-  const deIndices = activos.filter((hallazgo) => hallazgo.seccion === 'indices');
-  const deTabla = activos.filter((hallazgo) => hallazgo.seccion !== 'indices');
-  const conSecciones = deIndices.length > 0;
-  // Si la pestaña elegida quedó vacía (nuevo análisis), se muestra la otra.
+  // Si hay hallazgos de los índices o del esquema (Tablas), se separan en pestañas «Tabla | Índices | Esquema».
+  const porSeccion = {
+    tabla: activos.filter((hallazgo) => !SECCIONES[hallazgo.seccion]),
+    indices: activos.filter((hallazgo) => hallazgo.seccion === 'indices'),
+    esquema: activos.filter((hallazgo) => hallazgo.seccion === 'esquema'),
+  };
+  const conSecciones = porSeccion.indices.length > 0 || porSeccion.esquema.length > 0;
+  // Si la pestaña elegida quedó vacía (nuevo análisis), se muestra la primera que tenga hallazgos.
   const seccion = !conSecciones ? 'tabla'
-    : seccionElegida === 'indices' || !deTabla.length ? 'indices' : 'tabla';
-  const delaSeccion = !conSecciones ? activos : seccion === 'indices' ? deIndices : deTabla;
+    : porSeccion[seccionElegida]?.length ? seccionElegida
+      : ['tabla', 'indices', 'esquema'].find((id) => porSeccion[id].length);
+  const delaSeccion = !conSecciones ? activos : porSeccion[seccion];
 
   const conteo = contarPorSeveridad(delaSeccion);
   const ordenados = ordenarHallazgos(delaSeccion);
@@ -484,9 +488,10 @@ export function PanelHallazgos({
       <div className="resultados-secciones">
         <div className="pestanas-seccion" role="tablist" aria-label="Origen de los hallazgos">
           {[
-            { id: 'tabla', etiqueta: 'Tabla', cantidad: deTabla.length },
-            { id: 'indices', etiqueta: 'Índices', cantidad: deIndices.length },
-          ].map((opcion) => (
+            { id: 'tabla', etiqueta: 'Tabla', cantidad: porSeccion.tabla.length },
+            { id: 'indices', etiqueta: 'Índices', cantidad: porSeccion.indices.length },
+            { id: 'esquema', etiqueta: 'Esquema', cantidad: porSeccion.esquema.length },
+          ].filter((opcion) => opcion.id === 'tabla' || opcion.cantidad).map((opcion) => (
             <button
               key={opcion.id}
               type="button"

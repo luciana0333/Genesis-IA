@@ -32,7 +32,7 @@ describe('Bitbucket dentro de la aplicación', () => {
     expect(screen.queryByRole('heading', { name: /Auditoría de diccionarios/ })).not.toBeInTheDocument();
     await usuario.click(screen.getByRole('button', { name: 'Ver ejemplo' }));
     await usuario.click(screen.getByRole('button', { name: 'Procedimiento', pressed: false }));
-    await usuario.click(screen.getByRole('button', { name: /Revisar 6 archivos/ }));
+    await usuario.click(screen.getByRole('button', { name: /Revisar 7 archivos/ }));
     await screen.findByText('Requiere corrección');
 
     const fila = screen.getAllByRole('listitem').find((li) => li.textContent.includes('PA_GDD_Cliente_Sel_Resumen'));

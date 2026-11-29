@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from app.analizadores.analizador_diccionario_procedimientos import diccionario_por_procedimiento, verificar_diccionario
 from app.analizadores.analizador_diccionario_tablas import diccionario_por_tabla, verificar_diccionario_tablas
 from app.analizadores.analizador_tablas import verificar_tabla
+from app.analizadores.analizador_esquemas import tiene_esquema, verificar_esquema
 from app.analizadores.analizador_indices import verificar_indices
 from app.analizadores.analizador_reportes import verificar_reporte
 from app.analizadores.analizador_procedimientos_normales import verificar_procedimiento_normal
@@ -146,12 +147,15 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         sql_text = payload.get('sqlObject') or ''
         dict_text = payload.get('dictScript') or ''
         indices_text = payload.get('indicesScript') or ''
+        # Cajita «Esquema» de Tablas (usuaria, 29 nov.): el esquema casi siempre llega aparte, en su propia carpeta.
+        esquema_text = payload.get('esquemaScript') or ''
         es_dbcmaica = bool(payload.get('esDbcmaica', False))
         es_del_motor = bool(payload.get('esDelMotor', False))
         modo_revision = (payload.get('modoRevision') or 'diccionario').strip()
 
         # En Tablas se puede revisar solo el índice de una tabla que ya existe (sin su script).
-        solo_indices = (tipo == 'tabla_estructura' or modo_revision == 'tabla_estructura') and indices_text.strip()
+        solo_indices = (tipo == 'tabla_estructura' or modo_revision == 'tabla_estructura') and (
+            indices_text.strip() or esquema_text.strip())
         if not sql_text.strip() and not solo_indices:
             self._send_json({'error': 'Debes completar el SQL del objeto.'}, status=400)
             return
@@ -184,6 +188,12 @@ class GenesisHandler(SimpleHTTPRequestHandler):
                 ])
             elif tipo == 'tabla_estructura' or modo_revision == 'tabla_estructura':
                 hallazgos = verificar_tabla(sql_text, es_dbcmaica) if sql_text.strip() else []
+                # Un CREATE SCHEMA se revisa aquí mismo, con sus tres reglas (usuaria, 29 nov.).
+                if tiene_esquema(sql_text):
+                    # El «;;» del script ya lo revisa la tabla: no se repite la observación.
+                    hallazgos += verificar_esquema(sql_text, con_punto_y_coma=False, solo_lotes_del_esquema=True)
+                if esquema_text.strip():
+                    hallazgos += verificar_esquema(esquema_text, seccion='esquema')
                 if indices_text.strip():
                     hallazgos += verificar_indices(indices_text, sql_text)
             else:
@@ -211,7 +221,8 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         # Validador SQL Server, aparte de las buenas prácticas (pestañas de la usuaria, 22 nov.). Si falla, la revisión
         # de buenas prácticas se entrega igual: el validador nunca la detiene.
         try:
-            validacion = validar_para_modulo(tipo, sql_text, dict_text, indices_text, hallazgos)
+            validacion = validar_para_modulo(tipo, sql_text, dict_text, indices_text, hallazgos,
+                                             esquema_text if tipo == 'tabla_estructura' else '')
         except Exception as exc:  # pragma: no cover - red de seguridad
             validacion = {'disponible': False, 'motivo': f'No se pudo ejecutar el Validador SQL Server: {exc}'}
         if validacion is not None and validacion.get('disponible'):
