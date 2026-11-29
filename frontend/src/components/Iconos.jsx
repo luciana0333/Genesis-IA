@@ -24,6 +24,7 @@ import {
   CloudUpload,
   CornerDownRight,
   Copy,
+  Plug,
   Database,
   Eraser,
   FileCode2,
@@ -147,6 +148,7 @@ export const IconoCargando = crearIcono(LoaderCircle);
 export const IconoPullRequest = crearIcono(GitPullRequest);
 export const IconoRama = crearIcono(GitBranch);
 export const IconoCommit = crearIcono(GitCommitHorizontal);
+export const IconoEnchufe = crearIcono(Plug);
 
 // Pasos del encabezado
 export const IconoBuscar = crearIcono(Search);

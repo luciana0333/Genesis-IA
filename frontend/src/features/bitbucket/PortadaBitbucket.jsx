@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { IconoCandado, IconoCapas, IconoCargando, IconoEnlace, IconoErrorCirculo, IconoFlecha, IconoPunto } from '../../components/Iconos';
+import { AvisoToken } from './AvisoToken';
 
 /**
  * Paso 1: portada minimalista (opción A aprobada el 22 nov.) con el campo del link.
@@ -41,12 +42,14 @@ export function PortadaBitbucket({ enlace, onCambiarEnlace, lectura, onLeer, onV
             value={enlace}
             onChange={(evento) => onCambiarEnlace(evento.target.value)}
             aria-invalid={lectura.estado === 'error'}
-            aria-describedby={lectura.estado === 'error' ? `${id}-error` : undefined}
+            aria-describedby={lectura.estado === 'error' || lectura.estado === 'sinToken' ? `${id}-error` : undefined}
           />
           <button type="submit" className="bb-boton" disabled={leyendo}>
             {leyendo ? <><IconoCargando className="bb-girando" />Leyendo…</> : <>Leer archivos<IconoFlecha /></>}
           </button>
         </form>
+
+        {lectura.estado === 'sinToken' && <AvisoToken id={`${id}-error`} comando={lectura.comando} />}
 
         {lectura.estado === 'error' && (
           <p id={`${id}-error`} className="bb-portada-error" role="alert">

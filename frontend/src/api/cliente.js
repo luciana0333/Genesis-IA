@@ -10,10 +10,12 @@
 const MENSAJE_SIN_CONEXION = 'No se pudo conectar con el servidor.';
 
 export class ErrorApi extends Error {
-  constructor(mensaje, estado = 0) {
+  constructor(mensaje, estado = 0, datos = null) {
     super(mensaje);
     this.name = 'ErrorApi';
     this.estado = estado;
+    // Cuerpo de la respuesta de error, por si trae más que el mensaje (ej.: { codigo: 'sin_token', comando }).
+    this.datos = datos;
   }
 }
 
@@ -39,7 +41,7 @@ async function solicitar(ruta, opciones, mensajeFallo) {
   }
 
   if (!respuesta.ok || datos === null) {
-    throw new ErrorApi(datos?.error || mensajeFallo, respuesta.status);
+    throw new ErrorApi(datos?.error || mensajeFallo, respuesta.status, datos);
   }
   return datos;
 }

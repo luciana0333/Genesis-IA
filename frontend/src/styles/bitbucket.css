@@ -217,6 +217,141 @@
   margin-top: 2px;
 }
 
+/* Aviso «Falta conectar esta PC con Bitbucket» (opción 3, 29 nov.): banda lateral con el enchufe, como las
+   tarjetas de archivos; tarjeta blanca sin borde, sombra amplia y suave. No es un error: nada en rojo salvo el correo. */
+.bb-aviso-token {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  max-width: 720px;
+  margin: 18px auto 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-card);
+  box-shadow: 0 24px 48px -28px rgba(17, 17, 26, 0.28), 0 2px 6px rgba(17, 17, 26, 0.04);
+  text-align: left;
+}
+
+.bb-aviso-token-banda {
+  display: grid;
+  place-items: center;
+  background: #f7f7f9;
+}
+
+.bb-aviso-token-banda > span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 6px 14px -8px rgba(17, 17, 26, 0.3);
+  color: var(--text-primary);
+}
+
+.bb-aviso-token-banda svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.5;
+}
+
+.bb-aviso-token-cuerpo {
+  padding: 22px 28px;
+}
+
+.bb-aviso-token-titulo {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.bb-aviso-token-texto {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-family: var(--font-texto);
+  font-size: 0.82rem;
+  font-weight: 300;
+}
+
+.bb-aviso-token-comando {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 4px;
+  background: #f5f7fb;
+}
+
+.bb-aviso-token-comando code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 0.74rem;
+}
+
+.bb-aviso-token-comando mark {
+  background: none;
+  color: var(--red-main);
+}
+
+.bb-aviso-token-comando button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bb-aviso-token-comando button:hover {
+  background: rgba(17, 17, 26, 0.05);
+}
+
+.bb-aviso-token-comando button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--red-main);
+}
+
+.bb-aviso-token-nota {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-family: var(--font-texto);
+  font-size: 0.78rem;
+  font-weight: 300;
+}
+
+[data-theme='dark'] .bb-aviso-token-banda,
+[data-theme='dark'] .bb-aviso-token-comando {
+  background: var(--bg-subtle);
+}
+
+[data-theme='dark'] .bb-aviso-token-banda > span {
+  background: var(--bg-card);
+}
+
+@media (max-width: 560px) {
+  .bb-aviso-token {
+    grid-template-columns: 1fr;
+  }
+
+  .bb-aviso-token-banda {
+    display: none;
+  }
+}
+
 .bb-portada-notas {
   display: flex;
   flex-wrap: wrap;

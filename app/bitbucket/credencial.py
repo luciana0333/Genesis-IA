@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 NOMBRE_CREDENCIAL = "Genesis-Bitbucket"
-COMANDO_GUARDAR = f"cmdkey /generic:{NOMBRE_CREDENCIAL} /user:TU_CORREO /pass"
+COMANDO_GUARDAR = f"cmdkey /generic:{NOMBRE_CREDENCIAL} /user:tucorreo@cajaica.pe /pass"
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,12 @@ class Credencial:
 
 
 class SinCredencial(RuntimeError):
-    """La PC no tiene guardado el token de Bitbucket para Genesis."""
+    """La PC no tiene guardado el token de Bitbucket para Genesis (o no se puede usar)."""
+
+    def __init__(self, mensaje: str, falta_token: bool = False):
+        super().__init__(mensaje)
+        # True: solo falta guardarlo; la pantalla muestra el aviso con el comando para copiar.
+        self.falta_token = falta_token
 
 
 def _leer_de_windows(nombre: str) -> Optional[Credencial]:
@@ -76,7 +81,7 @@ def leer_credencial() -> Credencial:
     if credencial is None or not credencial.token:
         raise SinCredencial(
             "Esta PC no tiene guardado el token de Bitbucket para Genesis. Guárdalo una sola vez en PowerShell con: "
-            f"{COMANDO_GUARDAR} (Windows te pide la contraseña: ahí pegas el token).")
+            f"{COMANDO_GUARDAR} (Windows te pide la contraseña: ahí pegas el token).", falta_token=True)
     if "@" not in credencial.correo:
         raise SinCredencial(
             "El usuario guardado para Genesis-Bitbucket no es un correo. Vuelve a guardarlo con tu correo de "
