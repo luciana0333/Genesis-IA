@@ -1,7 +1,8 @@
 /**
  * Tarjeta de una entrada del formulario: cabecera con número de paso (opcional),
  * título, ayuda corta, acciones y estado ("Requerido"); debajo, el control que
- * se pase como hijo (editor, zona de archivo, lista...).
+ * se pase como hijo (editor, zona de archivo, lista...). `pestanas`, si viene, va arriba de todo, pegada a la
+ * tarjeta (Procedimientos: Procedimiento · Función · Script de datos).
  */
 export function TarjetaEditor({
   className = '',
@@ -12,11 +13,13 @@ export function TarjetaEditor({
   requerido = true,
   ayuda,
   acciones,
+  pestanas,
   children,
 }) {
   const Etiqueta = htmlFor ? 'label' : 'span';
   return (
-    <div className={`field-card ${className}`.trim()}>
+    <div className={`field-card ${pestanas ? 'field-card-con-pestanas ' : ''}${className}`.trim()}>
+      {pestanas}
       <div className="field-card-heading">
         {numero && <span className="field-card-numero" aria-hidden="true">{numero}</span>}
         <div className="field-card-titles">

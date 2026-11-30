@@ -62,3 +62,17 @@ export function resumirNombresObjetos(nombres) {
   if (nombres.length <= 1) return nombres[0] ?? '';
   return `${nombres[0]} y ${nombres.length - 1} más`;
 }
+
+const PROGRAMABLE = /\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?(PROC(?:EDURE)?|FUNCTION)\s+(?![#@])/i;
+
+/**
+ * Pestaña de Procedimientos según el código pegado (usuaria, 29 nov.): 'procedimiento' (CREATE/ALTER PROCEDURE),
+ * 'funcion' (CREATE/ALTER FUNCTION), 'script' (hay código, pero no crea ni modifica un procedimiento o función) o
+ * null si todavía no hay código.
+ */
+export function detectarTipoObjeto(sql = '') {
+  const limpio = sinComentariosNiTextos(sql);
+  const coincidencia = limpio.match(PROGRAMABLE);
+  if (coincidencia) return tipoDe(coincidencia[1]);
+  return limpio.trim() ? 'script' : null;
+}

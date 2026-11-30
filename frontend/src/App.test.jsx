@@ -283,6 +283,35 @@ describe('App', () => {
     expect(screen.queryByLabelText(/^Esquema/)).not.toBeInTheDocument();
   }, 15000);
 
+  it('Procedimientos: la pestaña se elige sola al pegar (procedimiento, función o script) y se puede cambiar', async () => {
+    const usuario = userEvent.setup();
+    render(<App />);
+    await irA('procedimientos');
+    const pestana = (nombre) => screen.getByRole('tab', { name: new RegExp(nombre) });
+    const editor = () => screen.getByLabelText(/^(SQL del procedimiento normal|SQL de la función|Script de datos)/);
+
+    expect(pestana('Procedimiento')).toHaveAttribute('aria-selected', 'true');
+
+    await usuario.clear(editor());
+    await usuario.click(editor());
+    await usuario.paste('CREATE FUNCTION dbo.FN_Cliente_Edad () RETURNS INT AS BEGIN RETURN 1 END');
+    expect(pestana('Función')).toHaveAttribute('aria-selected', 'true');
+    expect(pestana('Función')).toHaveTextContent('Detectado');
+    expect(screen.getByText('Nombre de la función')).toBeInTheDocument();
+
+    await usuario.clear(editor());
+    await usuario.paste("UPDATE dbo.Parametro SET cValor = 'S' WHERE nParametroId = 25;");
+    expect(pestana('Script de datos')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Nombre del script')).toBeInTheDocument();
+
+    // Elegida a mano: se queda (sin «Detectado») mientras el código siga siendo del mismo tipo.
+    await usuario.click(pestana('Procedimiento'));
+    expect(pestana('Procedimiento')).toHaveAttribute('aria-selected', 'true');
+    expect(pestana('Procedimiento')).not.toHaveTextContent('Detectado');
+    // «De negocio | Del motor» sigue igual.
+    expect(screen.getByText('De negocio')).toBeInTheDocument();
+  }, 15000);
+
   it('ejecuta la revisión, envía el payload correcto y pinta los hallazgos', async () => {
     const usuario = userEvent.setup();
     const fetchMock = mockRespuesta({

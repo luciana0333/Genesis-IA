@@ -42,7 +42,8 @@ export const TIPOS = {
   diccionario_funcion: { etiqueta: 'Diccionario de función', icono: 'libro', modulos: ['diccionario_funcion'] },
   procedimiento: { etiqueta: 'Procedimiento', icono: 'codigo', modulos: ['procedimiento', 'reporte'] },
   reporte: { etiqueta: 'Reporte', icono: 'codigo', modulos: ['reporte', 'procedimiento'] },
-  funcion: { etiqueta: 'Función', icono: 'codigo', modulos: [] },
+  // La función se revisa en Procedimientos, pestaña «Función» (usuaria, 29 nov.).
+  funcion: { etiqueta: 'Función', icono: 'codigo', modulos: ['procedimiento'] },
   esquema: { etiqueta: 'Esquema', icono: 'tabla', modulos: ['tabla'] },
   datos: { etiqueta: 'Script de datos', icono: 'otro', modulos: [] },
   otro: { etiqueta: 'Otro script', icono: 'otro', modulos: [] },
@@ -124,7 +125,9 @@ export function armarRevision(archivo, modulo, archivos) {
     };
   }
 
-  return { modulo, tipoRevision: destino.tipoRevision, campos: base };
+  // Una función va a Procedimientos con la pestaña «Función» ya elegida.
+  const tipoObjeto = archivo.tipo === 'funcion' ? 'funcion' : undefined;
+  return { modulo, tipoRevision: destino.tipoRevision, campos: tipoObjeto ? { ...base, tipoObjeto } : base };
 }
 
 /** Orden del resumen: primero los archivos con observaciones más graves. */

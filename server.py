@@ -12,6 +12,7 @@ from app.analizadores.analizador_diccionario_procedimientos import diccionario_p
 from app.analizadores.analizador_diccionario_tablas import diccionario_por_tabla, verificar_diccionario_tablas
 from app.analizadores.analizador_tablas import verificar_tabla
 from app.analizadores.analizador_esquemas import tiene_esquema, verificar_esquema
+from app.analizadores.analizador_funciones import es_funcion, verificar_funcion
 from app.analizadores.analizador_indices import verificar_indices
 from app.analizadores.analizador_reportes import verificar_reporte
 from app.analizadores.analizador_procedimientos_normales import verificar_procedimiento_normal
@@ -177,7 +178,13 @@ class GenesisHandler(SimpleHTTPRequestHandler):
             if tipo == 'reporte':
                 hallazgos = verificar_reporte(sql_text)
             elif tipo == 'procedimiento_normal':
-                hallazgos = verificar_procedimiento_normal(sql_text, es_del_motor)
+                # Pestaña «Función» de Procedimientos (usuaria, 29 nov.): las reglas de función. Si la pantalla no lo
+                # dice, se mira el código (un CREATE/ALTER FUNCTION sin procedimiento).
+                tipo_objeto = (payload.get('tipoObjeto') or '').strip()
+                if tipo_objeto == 'funcion' or (not tipo_objeto and es_funcion(sql_text)):
+                    hallazgos = verificar_funcion(sql_text)
+                else:
+                    hallazgos = verificar_procedimiento_normal(sql_text, es_del_motor)
             elif tipo in ('procedimiento', 'funcion'):
                 # La función se revisa con las mismas reglas que el procedimiento (usuaria, 11 nov.).
                 hallazgos = verificar_diccionario(sql_text, dict_text, tipo)

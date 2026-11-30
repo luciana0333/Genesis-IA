@@ -377,6 +377,47 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    # Funciones en Procedimientos (usuaria, 29 nov.): comparten las buenas prácticas y suman estas.
+    "FUNCION_SIN_PREFIJO_FN": ReglaDiccionario(
+        codigo="FUNCION_SIN_PREFIJO_FN",
+        nombre="Función sin prefijo FN_",
+        severidad="alto",
+        descripcion="Al crear una función (CREATE), su nombre empieza con FN_.",
+        alcance="funcion",
+        activo=True,
+    ),
+    "FUNCION_SIN_ESQUEMA": ReglaDiccionario(
+        codigo="FUNCION_SIN_ESQUEMA",
+        nombre="Función sin esquema",
+        severidad="alto",
+        descripcion="La función indica su esquema (CREATE y ALTER).",
+        alcance="funcion",
+        activo=True,
+    ),
+    "FUNCION_MUY_EXTENSA": ReglaDiccionario(
+        codigo="FUNCION_MUY_EXTENSA",
+        nombre="Función muy extensa",
+        severidad="medio",
+        descripcion="Desde 300 líneas de código, evaluar convertir la función en un procedimiento.",
+        alcance="funcion",
+        activo=True,
+    ),
+    "ENCABEZADO_FUNCION": ReglaDiccionario(
+        codigo="ENCABEZADO_FUNCION",
+        nombre="Función sin encabezado completo",
+        severidad="bajo",
+        descripcion="Toda función lleva su encabezado: nombre, descripción, autor, fecha, control de cambios y ejemplo de ejecución.",
+        alcance="funcion",
+        activo=True,
+    ),
+    "FUNCION_NOMBRE_ENCABEZADO_DISTINTO": ReglaDiccionario(
+        codigo="FUNCION_NOMBRE_ENCABEZADO_DISTINTO",
+        nombre="Nombre del encabezado distinto al de la función",
+        severidad="bajo",
+        descripcion="El nombre que indica el encabezado es el de la función que se crea.",
+        alcance="funcion",
+        activo=True,
+    ),
     # Usuaria, 29 nov.: SQL Server acepta «;;» (lo probó en SQLEXPRESS), pero es desorden del código: baja.
     "PUNTO_Y_COMA_REPETIDO": ReglaDiccionario(
         codigo="PUNTO_Y_COMA_REPETIDO",

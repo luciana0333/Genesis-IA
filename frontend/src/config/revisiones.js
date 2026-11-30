@@ -88,6 +88,37 @@ export const REVISIONES = {
       etiqueta: 'SQL del procedimiento normal',
       ayuda: 'Pega aquí el CREATE o ALTER PROCEDURE para aplicar las reglas generales.',
     },
+    // Pestañas sobre la cajita del código (usuaria, 29 nov.): qué objeto se pega. Genesis elige sola al pegar y se
+    // puede cambiar con un clic. Por ahora solo cambia la pantalla; las reglas por tipo van después.
+    tiposObjeto: {
+      procedimiento: {
+        etiqueta: 'Procedimiento',
+        nombre: NOMBRE_PROCEDIMIENTO,
+        sql: {
+          etiqueta: 'SQL del procedimiento normal',
+          ayuda: 'Pega aquí el CREATE o ALTER PROCEDURE para aplicar las reglas generales.',
+        },
+        placeholder: 'CREATE PROCEDURE ...',
+      },
+      funcion: {
+        etiqueta: 'Función',
+        nombre: 'Nombre de la función',
+        sql: {
+          etiqueta: 'SQL de la función',
+          ayuda: 'Pega aquí el CREATE o ALTER FUNCTION para revisar sus buenas prácticas.',
+        },
+        placeholder: 'CREATE FUNCTION ...',
+      },
+      script: {
+        etiqueta: 'Script de datos',
+        nombre: 'Nombre del script',
+        sql: {
+          etiqueta: 'Script de datos',
+          ayuda: 'Pega aquí el script (INSERT, UPDATE, DELETE…) que se ejecuta una sola vez.',
+        },
+        placeholder: 'INSERT / UPDATE / DELETE ...',
+      },
+    },
     diccionario: null,
     // Los procedimientos del motor de base de datos pueden usar SELECT *.
     permiteMotor: true,
@@ -135,6 +166,8 @@ export function construirSolicitud(tipoRevision, campos) {
     dictScript: campos.dictScript,
     indicesScript: campos.indicesScript ?? '',
     esquemaScript: campos.esquemaScript ?? '',
+    // Procedimientos: 'procedimiento' | 'funcion' | 'script' (pestañas, 29 nov.).
+    tipoObjeto: campos.tipoObjeto ?? '',
     esDbcmaica: campos.esDbcmaica,
     esDelMotor: Boolean(campos.esDelMotor),
   };

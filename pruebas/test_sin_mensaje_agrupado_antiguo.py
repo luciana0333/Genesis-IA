@@ -132,6 +132,10 @@ class SinMensajeAgrupadoAntiguoTest(unittest.TestCase):
         una_vez = {  # una observación por procedimiento por construcción: no pueden juntarse dos casos
             "NOMBRE_ENCABEZADO_DISTINTO", "PROCEDIMIENTO_ACCION_SIN_SEPARAR", "PROCEDIMIENTO_SIN_ACCION",
             "PROCEDIMIENTO_SIN_PREFIJO_PA", "TEMPORAL_EXTERNA",
+            # Funciones (29 nov.): las revisa verificar_funcion, una vez por función (nombre, esquema, extensión y
+            # encabezado); se prueban en pruebas/procedimientos_normales/test_funciones.py.
+            "FUNCION_SIN_PREFIJO_FN", "FUNCION_SIN_ESQUEMA", "FUNCION_MUY_EXTENSA", "ENCABEZADO_FUNCION",
+            "FUNCION_NOMBRE_ENCABEZADO_DISTINTO",
         }
         raiz = Path(__file__).resolve().parent.parent / "app" / "reglas"
         fragmentos = _fragmentos()
