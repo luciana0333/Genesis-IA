@@ -136,6 +136,8 @@ class SinMensajeAgrupadoAntiguoTest(unittest.TestCase):
             # encabezado); se prueban en pruebas/procedimientos_normales/test_funciones.py.
             "FUNCION_SIN_PREFIJO_FN", "FUNCION_SIN_ESQUEMA", "FUNCION_MUY_EXTENSA", "ENCABEZADO_FUNCION",
             "FUNCION_NOMBRE_ENCABEZADO_DISTINTO",
+            # Scripts (29 nov.): los revisa verificar_script; se prueban en test_scripts.py.
+            "SCRIPT_TRANSACCION_SIN_ROLLBACK", "SCRIPT_SIN_TRANSACCION", "SCRIPT_TABLA_SIN_ESQUEMA", "SCRIPT_INSERT_SIN_COLUMNAS",
         }
         raiz = Path(__file__).resolve().parent.parent / "app" / "reglas"
         fragmentos = _fragmentos()

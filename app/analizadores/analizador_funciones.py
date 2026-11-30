@@ -111,11 +111,19 @@ def _validar_encabezado(texto: str, limpio: str) -> List[Hallazgo]:
     return hallazgos
 
 
+def _de_la_funcion(hallazgo: Hallazgo) -> Hallazgo:
+    """Los textos heredados de Procedimientos dicen «procedimiento»: en una función dicen «función»."""
+    hallazgo.mensaje = (hallazgo.mensaje.replace("dentro del procedimiento", "dentro de la función")
+                        .replace("del procedimiento", "de la función").replace("el procedimiento", "la función")
+                        .replace("un procedimiento", "una función").replace("Los procedimientos", "Las funciones"))
+    return hallazgo
+
+
 def verificar_funcion(texto_sql: str) -> List[Hallazgo]:
     texto = texto_sql or ""
     sin_comentarios = _tapar(texto, _COMENTARIOS)
     limpio = _tapar(sin_comentarios, _TEXTOS)
-    hallazgos = [h for h in verificar_procedimiento_normal(texto)
+    hallazgos = [_de_la_funcion(h) for h in verificar_procedimiento_normal(texto)
                  if not h.regla.startswith(_SOLO_DE_PROCEDIMIENTOS)]
     hallazgos += _validar_nombre(texto, limpio)
     extensa = _validar_extension(texto, sin_comentarios)

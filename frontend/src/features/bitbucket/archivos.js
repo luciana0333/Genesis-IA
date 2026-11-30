@@ -45,7 +45,8 @@ export const TIPOS = {
   // La función se revisa en Procedimientos, pestaña «Función» (usuaria, 29 nov.).
   funcion: { etiqueta: 'Función', icono: 'codigo', modulos: ['procedimiento'] },
   esquema: { etiqueta: 'Esquema', icono: 'tabla', modulos: ['tabla'] },
-  datos: { etiqueta: 'Script de datos', icono: 'otro', modulos: [] },
+  // Carpeta Scripts: Procedimientos, pestaña «Script de datos» (usuaria, 29 nov.).
+  datos: { etiqueta: 'Script de datos', icono: 'codigo', modulos: ['procedimiento'] },
   otro: { etiqueta: 'Otro script', icono: 'otro', modulos: [] },
 };
 
@@ -126,7 +127,7 @@ export function armarRevision(archivo, modulo, archivos) {
   }
 
   // Una función va a Procedimientos con la pestaña «Función» ya elegida.
-  const tipoObjeto = archivo.tipo === 'funcion' ? 'funcion' : undefined;
+  const tipoObjeto = { funcion: 'funcion', datos: 'script' }[archivo.tipo];
   return { modulo, tipoRevision: destino.tipoRevision, campos: tipoObjeto ? { ...base, tipoObjeto } : base };
 }
 

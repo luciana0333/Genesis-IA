@@ -145,7 +145,7 @@ def clasificar_contenido(texto: str) -> dict:
 
     if _DATOS.search(limpio):
         return {"tipo": "datos", "objeto": None, "dudoso": False,
-                "motivo": "Solo inserta, actualiza o borra datos: no tiene reglas de revisión."}
+                "motivo": "Solo inserta, actualiza o borra datos: se revisa en Procedimientos, pestaña Script de datos."}
     return {"tipo": "otro", "objeto": None, "dudoso": False, "motivo": "No se reconoce el tipo de objeto."}
 
 
