@@ -96,6 +96,8 @@ export function useBitbucket() {
     const total = { revisar: 0, confirmar: 0, sinReglas: 0, otros: 0 };
     for (const fila of filas) {
       if (fila.situacion === 'revisar' && !fila.revision?.error) total.revisar += 1;
+      // Los índices se revisan dentro de su tabla: cuentan como archivo revisado (así cuadra con «Archivos .sql»).
+      else if (fila.situacion === 'adjunto') total.revisar += 1;
       else if (fila.situacion === 'confirmar') total.confirmar += 1;
       else if (fila.situacion === 'sinReglas') total.sinReglas += 1;
       else total.otros += 1;

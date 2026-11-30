@@ -20,9 +20,9 @@ describe('situacion y módulo de cada archivo', () => {
     expect(moduloDe(tabla, 'ninguno')).toBeNull();
   });
 
-  it('datos, eliminados e índices con su tabla no tienen tarjeta propia; el esquema se revisa en Tablas', () => {
+  it('eliminados e índices con su tabla no tienen tarjeta propia; el esquema va a Tablas y el script a Procedimientos', () => {
     expect(situacion({ ...tabla, tipo: 'esquema' })).toBe('revisar');
-    expect(situacion({ ...tabla, tipo: 'datos' })).toBe('sinReglas');
+    expect(situacion({ ...tabla, tipo: 'datos' })).toBe('revisar');
     expect(situacion({ ...tabla, tipo: 'desconocido' })).toBe('sinReglas');
     expect(situacion({ ...tabla, estado: 'eliminado' })).toBe('eliminado');
     expect(situacion(indices)).toBe('adjunto');

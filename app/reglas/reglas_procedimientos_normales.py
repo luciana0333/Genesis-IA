@@ -377,6 +377,39 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    # Scripts de datos en Procedimientos (usuaria, 29 nov.): comparten las buenas prácticas y suman estas.
+    "SCRIPT_TRANSACCION_SIN_ROLLBACK": ReglaDiccionario(
+        codigo="SCRIPT_TRANSACCION_SIN_ROLLBACK",
+        nombre="Transacción sin ROLLBACK",
+        severidad="alto",
+        descripcion="Si el script abre una transacción, tiene su ROLLBACK (en el CATCH, validando @@TRANCOUNT).",
+        alcance="script",
+        activo=True,
+    ),
+    "SCRIPT_SIN_TRANSACCION": ReglaDiccionario(
+        codigo="SCRIPT_SIN_TRANSACCION",
+        nombre="Script sin transacción",
+        severidad="medio",
+        descripcion="Un script que modifica datos va dentro de BEGIN TRY … BEGIN TRANSACTION … COMMIT, con ROLLBACK en el CATCH.",
+        alcance="script",
+        activo=True,
+    ),
+    "SCRIPT_TABLA_SIN_ESQUEMA": ReglaDiccionario(
+        codigo="SCRIPT_TABLA_SIN_ESQUEMA",
+        nombre="Tabla sin esquema",
+        severidad="medio",
+        descripcion="Cada tabla del script indica su esquema (dbo.Tabla).",
+        alcance="script",
+        activo=True,
+    ),
+    "SCRIPT_INSERT_SIN_COLUMNAS": ReglaDiccionario(
+        codigo="SCRIPT_INSERT_SIN_COLUMNAS",
+        nombre="INSERT sin lista de columnas",
+        severidad="alto",
+        descripcion="El INSERT a una tabla física indica sus columnas: si la tabla cambia, sin ellas falla o guarda en columnas equivocadas.",
+        alcance="script",
+        activo=True,
+    ),
     # Funciones en Procedimientos (usuaria, 29 nov.): comparten las buenas prácticas y suman estas.
     "FUNCION_SIN_PREFIJO_FN": ReglaDiccionario(
         codigo="FUNCION_SIN_PREFIJO_FN",

@@ -13,6 +13,7 @@ from app.analizadores.analizador_diccionario_tablas import diccionario_por_tabla
 from app.analizadores.analizador_tablas import verificar_tabla
 from app.analizadores.analizador_esquemas import tiene_esquema, verificar_esquema
 from app.analizadores.analizador_funciones import es_funcion, verificar_funcion
+from app.analizadores.analizador_scripts import verificar_script
 from app.analizadores.analizador_indices import verificar_indices
 from app.analizadores.analizador_reportes import verificar_reporte
 from app.analizadores.analizador_procedimientos_normales import verificar_procedimiento_normal
@@ -183,6 +184,8 @@ class GenesisHandler(SimpleHTTPRequestHandler):
                 tipo_objeto = (payload.get('tipoObjeto') or '').strip()
                 if tipo_objeto == 'funcion' or (not tipo_objeto and es_funcion(sql_text)):
                     hallazgos = verificar_funcion(sql_text)
+                elif tipo_objeto == 'script':
+                    hallazgos = verificar_script(sql_text)
                 else:
                     hallazgos = verificar_procedimiento_normal(sql_text, es_del_motor)
             elif tipo in ('procedimiento', 'funcion'):

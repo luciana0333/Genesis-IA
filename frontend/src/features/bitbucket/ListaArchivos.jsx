@@ -76,7 +76,12 @@ function TarjetaArchivo({ fila, numero, onElegir }) {
           <p className="bb-archivo" title={archivo.motivo || archivo.ruta}>{nombreArchivo(archivo.ruta)}</p>
           {duda
             ? <p className="bb-archivo-detalle bb-por-confirmar">Por confirmar</p>
-            : <p className="bb-archivo-detalle">{[tipoDe(archivo).etiqueta, ESTADOS[archivo.estado]].filter(Boolean).join(' · ')}</p>}
+            : (
+              <p className="bb-archivo-detalle">
+                {[tipoDe(archivo).etiqueta, ESTADOS[archivo.estado], revision?.campos?.indicesScript ? 'con índices' : null]
+                  .filter(Boolean).join(' · ')}
+              </p>
+            )}
         </div>
         {revision?.error && <p className="bb-tarjeta-aviso">{revision.error}</p>}
         <div className="bb-tarjeta-pie">

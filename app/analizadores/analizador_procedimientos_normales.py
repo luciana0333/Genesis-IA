@@ -104,7 +104,11 @@ def _hallazgo(texto: str, posicion: int, regla: str, mensaje: str) -> Hallazgo:
 
 # Un texto es SQL dinámico si se asigna a una variable, se concatena o se pasa
 # a EXEC / sp_executesql, y además contiene una consulta: ese sí se revisa.
-_ANTES_DE_SQL_DINAMICO = re.compile(r"(?:=|\+|\bEXEC(?:UTE)?\s*\(?|\bsp_executesql)\s*N?$", re.IGNORECASE)
+# El «=» cuenta solo si se asigna a una VARIABLE (SET @cSql = '…', DECLARE @cSql NVARCHAR(MAX) = '…'): en
+# «UPDATE … SET cObs = 'FROM Tabla'» el texto va a una columna y no es una consulta (revisión de scripts, 29 nov.).
+_ANTES_DE_SQL_DINAMICO = re.compile(
+    r"(?:@[\w$#@]+\s*(?:[A-Za-z_]\w*\s*(?:\(\s*(?:\d+|MAX)\s*(?:,\s*\d+\s*)?\))?\s*)?=|\+|\bEXEC(?:UTE)?\s*\(?"
+    r"|\bsp_executesql)\s*N?$", re.IGNORECASE)
 _CONTENIDO_SQL = re.compile(r"\b(?:SELECT|FROM|JOIN|INSERT|UPDATE|DELETE|MERGE)\b", re.IGNORECASE)
 
 

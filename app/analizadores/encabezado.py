@@ -83,7 +83,7 @@ _DATOS = (
 )
 # Una función no se ejecuta con EXEC: su ejemplo es «SELECT … FROM esquema.FN_X(…)» o «SELECT esquema.FN_X(…)»
 # (CONTABILIDAD.FN_Reprog956_Percibido, usuaria, 29 nov.). Lo demás se pide igual.
-_SELECT_DE_FUNCION = r"\bSELECT\b[^\n]*\w\s*\(|" + _EXEC
+_SELECT_DE_FUNCION = r"\bSELECT\b[^\n]*[\w\]]\s*\(|" + _EXEC
 _DATOS_FUNCION = tuple(
     (dato, patron) if not dato.startswith("el ejemplo") else
     ("el ejemplo de ejecución (SELECT)", re.compile(_SELECT_DE_FUNCION, re.IGNORECASE))
