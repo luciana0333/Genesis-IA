@@ -107,21 +107,30 @@ export function AuditoriaWorkspace({ vista }) {
   }, [tiposObjeto, tipoObjeto, campos.tipoObjeto, actualizarCampo]);
   const ICONOS_OBJETO = { procedimiento: <IconoCodigo />, funcion: <IconoFuncion />, script: <IconoArchivo /> };
   const pestanasObjeto = tiposObjeto && (
-    <div className="pestanas-objeto" role="tablist" aria-label="Tipo de objeto">
-      {Object.entries(tiposObjeto).map(([id, tipo]) => (
-        <button
-          key={id}
-          type="button"
-          role="tab"
-          aria-selected={tipoObjeto === id}
-          className={tipoObjeto === id ? 'pestana-objeto activa' : 'pestana-objeto'}
-          onClick={() => setObjetoElegido({ tipo: id, para: detectado })}
-        >
-          {ICONOS_OBJETO[id]}
-          {tipo.etiqueta}
-          {tipoObjeto === id && elegidoSolo && <span className="pestana-objeto-detectado">Detectado</span>}
-        </button>
-      ))}
+    // Opción 1 elegida (usuaria, 29 nov.): rótulo «Tipo de objeto» y las tres opciones en una pastilla; «Detectado» es un
+    // punto rojo (el texto queda para lectores de pantalla).
+    <div className="pestanas-objeto">
+      <span className="pestanas-objeto-rotulo" aria-hidden="true">Tipo de objeto</span>
+      <div className="pestanas-objeto-grupo" role="tablist" aria-label="Tipo de objeto">
+        {Object.entries(tiposObjeto).map(([id, tipo]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tipoObjeto === id}
+            className={tipoObjeto === id ? 'pestana-objeto activa' : 'pestana-objeto'}
+            onClick={() => setObjetoElegido({ tipo: id, para: detectado })}
+          >
+            {ICONOS_OBJETO[id]}
+            {tipo.etiqueta}
+            {tipoObjeto === id && elegidoSolo && (
+              <span className="pestana-objeto-detectado" title="Detectado por Genesis">
+                <span className="sr-only">Detectado</span>
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
     </div>
   );
   const tieneDiccionario = Boolean(revision.diccionario);
