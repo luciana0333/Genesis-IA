@@ -340,6 +340,33 @@ def _transaccion_sin_try(h: Dict) -> Partes:
             "falla la transacción puede quedar abierta y bloquear las tablas.")
 
 
+def _como_lista(cosas) -> List[str]:
+    if not cosas:
+        return []
+    return [str(cosas)] if isinstance(cosas, str) else [str(c) for c in cosas]
+
+
+def _lista(cosas) -> str:
+    cosas = _como_lista(cosas)
+    return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
+
+
+def _funcion_con_transaccion(h: Dict) -> Partes:
+    # Probado en el SQL Server de la usuaria (29 nov.): error 443 aunque la transacción tenga COMMIT y ROLLBACK.
+    return (f"Se identificó {_lista(h.get('instrucciones'))} dentro de la función.",
+            "Retirarlo de la función, ya que SQL Server no permite transacciones ni TRY…CATCH en una función "
+            "(error 443) y no la deja crear; si necesita cambiar datos, usar un procedimiento.")
+
+
+def _funcion_con_temporal(h: Dict) -> Partes:
+    # Probado en el SQL Server de la usuaria (29 nov.): error 2772.
+    tablas = _como_lista(h.get("tablas"))
+    que = f"la tabla temporal {tablas[0]}" if len(tablas) == 1 else f"las tablas temporales {_lista(tablas)}"
+    return (f"Se identificó {que} dentro de la función.",
+            "Usar una variable de tabla (@tabla) en lugar de la temporal, ya que SQL Server no permite tablas "
+            "temporales en una función (error 2772) y no la deja crear.")
+
+
 def _inalcanzable(h: Dict) -> Partes:
     return ("Se identificó código después de un RETURN.",
             "Se recomienda retirarlo o revisar la lógica, ya que ese código nunca se ejecuta.")
@@ -708,6 +735,8 @@ def _case_sin_else(h: Dict) -> Partes:
 # tipo -> (severidad, mensaje)
 MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "INSERT_COLUMNAS_NO_COINCIDEN": (Severidad.CRITICO, _insert),
+    "FUNCION_CON_TRANSACCION": (Severidad.CRITICO, _funcion_con_transaccion),
+    "FUNCION_CON_TEMPORAL": (Severidad.CRITICO, _funcion_con_temporal),
     "COLUMNA_REPETIDA_EN_TABLA": (Severidad.CRITICO, _columna_repetida),
     "TEMPORAL_CREADA_DOS_VECES": (Severidad.CRITICO, _temporal_dos_veces),
     "DOS_PRIMARY_KEY": (Severidad.CRITICO, _dos_pk),
@@ -800,6 +829,12 @@ def mensaje_agrupado(hechos: List[Dict]) -> Optional[str]:
         return " ".join(partes_orden_insert([h for h, _ in con_mensaje]))
     if con_mensaje[0][0].get("tipo") == "BLOQUE_REPETIDO":
         return " ".join(partes_bloque([h for h, _ in con_mensaje]))
+    if con_mensaje[0][0].get("tipo") in ("FUNCION_CON_TRANSACCION", "FUNCION_CON_TEMPORAL"):
+        # Varias funciones en el mismo script: una sola frase con todo lo que encontró (sin «N casos: …; …»).
+        clave = "instrucciones" if con_mensaje[0][0]["tipo"] == "FUNCION_CON_TRANSACCION" else "tablas"
+        juntas = list(dict.fromkeys(x for h, _ in con_mensaje for x in _como_lista(h.get(clave))))
+        que, hacer = partes_del_hecho({"tipo": con_mensaje[0][0]["tipo"], clave: juntas})
+        return f"{que.replace('dentro de la función', 'dentro de las funciones')} {hacer}"
     if con_mensaje[0][0].get("tipo") == "ANIDAMIENTO_EXCESIVO":
         return " ".join(partes_anidamiento([h for h, _ in con_mensaje]))
     # Sin redundar (usuaria, 18 nov., modelo «Se identificaron 2 casos de CASE sin ELSE.»): lo común se dice una vez
@@ -1081,6 +1116,6 @@ def lineas_del_hecho(h: Dict) -> List[int]:
     if h.get("tipo", "").startswith("PUNTO_Y_COMA"):
         claves = ("fin",) if h.get("fin") else ("anterior",)
     lineas += [h[clave] for clave in claves if h.get(clave)]
-    if h.get("tipo") == "BLOQUE_REPETIDO":
+    if h.get("tipo") in ("BLOQUE_REPETIDO", "FUNCION_CON_TRANSACCION", "FUNCION_CON_TEMPORAL"):
         lineas += list(h.get("lineas") or [])
     return [int(n) for n in lineas]

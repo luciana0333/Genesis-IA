@@ -787,6 +787,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private void CreaTemporal(SchemaObjectName nombre, int linea)
     {
         string tabla = Nombre(nombre);
+        TemporalEnFuncion(tabla, linea);
         if (!tabla.StartsWith("#")) return;
         int primera;
         if (temporales.TryGetValue(tabla, out primera))
@@ -1761,6 +1762,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void ExplicitVisit(TryCatchStatement intento)
     {
+        if (profundidadFuncion > 0) EfectoEnFuncion("BEGIN TRY … BEGIN CATCH", intento.StartLine);
         bool protegido = intentosConTransaccion.Contains(intento.StartOffset);
         profundidadTry++;
         intento.TryStatements.Accept(this);
@@ -1779,18 +1781,68 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void Visit(BeginTransactionStatement inicio)
     {
+        if (profundidadFuncion > 0) { EfectoEnFuncion("BEGIN TRANSACTION", inicio.StartLine); return; }
         if (profundidadTry == 0 && !xactAbort && !transaccionesProtegidas.Contains(inicio.StartOffset))
             Agregar("TRANSACCION_SIN_TRY", inicio.StartLine);
     }
 
     public override void Visit(RollbackTransactionStatement deshacer)
     {
+        if (profundidadFuncion > 0) { EfectoEnFuncion("ROLLBACK", deshacer.StartLine); return; }
         if (profundidadCatch > 0 && profundidadGuarda == 0 && profundidadCatchProtegido == 0)
             Agregar("ROLLBACK_SIN_VALIDAR", deshacer.StartLine);
         RevisarThrowComoNombre(deshacer, "ROLLBACK TRANSACTION");
     }
 
-    public override void Visit(CommitTransactionStatement confirmar) { RevisarThrowComoNombre(confirmar, "COMMIT TRANSACTION"); }
+    public override void Visit(CommitTransactionStatement confirmar)
+    {
+        if (profundidadFuncion > 0) { EfectoEnFuncion("COMMIT", confirmar.StartLine); return; }
+        RevisarThrowComoNombre(confirmar, "COMMIT TRANSACTION");
+    }
+
+    // --- Funciones (usuaria, 29 nov.): SQL Server no deja crear una función con transacciones, TRY…CATCH (error 443) ni
+    // tablas temporales # (error 2772), aunque la transacción esté completa. Probado en su SQLEXPRESS. Una observación por
+    // función, con todas sus líneas.
+    private int profundidadFuncion;
+    private List<Tuple<string, int>> efectosFuncion = new List<Tuple<string, int>>();
+    private List<Tuple<string, int>> temporalesFuncion = new List<Tuple<string, int>>();
+
+    private void EfectoEnFuncion(string instruccion, int linea) { efectosFuncion.Add(Tuple.Create(instruccion, linea)); }
+
+    private void TemporalEnFuncion(string tabla, int linea)
+    {
+        if (profundidadFuncion > 0 && tabla != null && tabla.StartsWith("#")) temporalesFuncion.Add(Tuple.Create(tabla, linea));
+    }
+
+    private void EnFuncion(Action visitar)
+    {
+        if (profundidadFuncion == 0)
+        {
+            efectosFuncion = new List<Tuple<string, int>>();
+            temporalesFuncion = new List<Tuple<string, int>>();
+        }
+        profundidadFuncion++;
+        visitar();
+        profundidadFuncion--;
+        if (profundidadFuncion > 0) return;
+        if (efectosFuncion.Count > 0)
+            Agregar("FUNCION_CON_TRANSACCION", efectosFuncion[0].Item2,
+                    "instrucciones", efectosFuncion.Select(e => e.Item1).Distinct().ToArray(),
+                    "lineas", efectosFuncion.Select(e => e.Item2).Distinct().OrderBy(n => n).ToArray());
+        if (temporalesFuncion.Count > 0)
+            Agregar("FUNCION_CON_TEMPORAL", temporalesFuncion[0].Item2,
+                    "tablas", temporalesFuncion.Select(t => t.Item1).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                    "lineas", temporalesFuncion.Select(t => t.Item2).Distinct().OrderBy(n => n).ToArray());
+    }
+
+    public override void ExplicitVisit(CreateFunctionStatement funcion) { EnFuncion(() => base.ExplicitVisit(funcion)); }
+    public override void ExplicitVisit(AlterFunctionStatement funcion) { EnFuncion(() => base.ExplicitVisit(funcion)); }
+    public override void ExplicitVisit(CreateOrAlterFunctionStatement funcion) { EnFuncion(() => base.ExplicitVisit(funcion)); }
+
+    public override void Visit(NamedTableReference referencia)
+    {
+        TemporalEnFuncion(Nombre(referencia.SchemaObject), referencia.StartLine);
+    }
 
     // «ROLLBACK TRANSACTION» y en la línea siguiente «THROW», sin «;»: SQL Server acepta el código, pero toma THROW como el
     // nombre de la transacción (error 6401 al ejecutarse) y el error original nunca se relanza (probado en SQL Server).

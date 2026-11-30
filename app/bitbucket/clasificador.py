@@ -117,7 +117,7 @@ def clasificar_contenido(texto: str) -> dict:
     funcion = _CREA_FUNCION.search(limpio)
     if funcion:
         return {"tipo": "funcion", "objeto": nombre_objeto(funcion.group(1)), "dudoso": False,
-                "motivo": "Tiene CREATE FUNCTION: se revisa junto con su diccionario."}
+                "motivo": "Tiene CREATE FUNCTION: se revisa en Procedimientos, pestaña Función."}
 
     tablas = [t for t in _CREA_TABLA.finditer(limpio) if not nombre_objeto(t.group(1)).split(".")[-1].startswith("#")]
     if tablas:

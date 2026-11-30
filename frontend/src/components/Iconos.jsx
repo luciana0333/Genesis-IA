@@ -25,6 +25,7 @@ import {
   CornerDownRight,
   Copy,
   Plug,
+  SquareFunction,
   Database,
   Eraser,
   FileCode2,
@@ -149,6 +150,7 @@ export const IconoPullRequest = crearIcono(GitPullRequest);
 export const IconoRama = crearIcono(GitBranch);
 export const IconoCommit = crearIcono(GitCommitHorizontal);
 export const IconoEnchufe = crearIcono(Plug);
+export const IconoFuncion = crearIcono(SquareFunction);
 
 // Pasos del encabezado
 export const IconoBuscar = crearIcono(Search);

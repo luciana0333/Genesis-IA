@@ -1,9 +1,9 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Boton } from '../../components/Boton';
 import { EditorCodigo } from '../../components/EditorCodigo';
 import { EncabezadoSeccion } from '../../components/EncabezadoSeccion';
 import {
-  IconoAgregar, IconoBaseDatos, IconoCapas, IconoCerrar, IconoEjecutar, IconoGlobo, IconoLimpiar, IconoMotor, IconoNegocio,
+  IconoAgregar, IconoArchivo, IconoBaseDatos, IconoCapas, IconoCerrar, IconoCodigo, IconoFuncion, IconoEjecutar, IconoGlobo, IconoLimpiar, IconoMotor, IconoNegocio,
   IconoRestaurar, IconoSeveridadMedia,
 } from '../../components/Iconos';
 import { PanelHallazgos } from '../../components/PanelHallazgos';
@@ -17,7 +17,9 @@ import { tituloHallazgo } from '../../config/reglas';
 import { GeneradorDiccionario } from './GeneradorDiccionario';
 import { CopiarConsulta } from '../../components/CopiarConsulta';
 import { MetricasSeveridad } from './MetricasSeveridad';
-import { detectarTipoDiccionario, extraerNombresObjetos, resumirNombresObjetos } from '../../utils/deteccionObjeto';
+import {
+  detectarTipoDiccionario, detectarTipoObjeto, extraerNombresObjetos, resumirNombresObjetos,
+} from '../../utils/deteccionObjeto';
 import { grupoDelRecorrido } from '../../utils/recorrido';
 import { useAuditoria } from './useAuditoria';
 import { useAlPedirEjemplo } from '../../hooks/useVerEjemplo';
@@ -83,12 +85,45 @@ export function AuditoriaWorkspace({ vista }) {
     const nombreSql = resumirNombresObjetos(extraerNombresObjetos(valor));
     const nombreAnterior = resumirNombresObjetos(extraerNombresObjetos(campos.sqlObject));
     const nombreEsAutomatico = !campos.objetoNombre.trim() || campos.objetoNombre === nombreAnterior;
-    if (nombreSql && nombreEsAutomatico && nombreSql !== campos.objetoNombre) actualizarCampo('objetoNombre', nombreSql);
+    // En Procedimientos, un script sin CREATE no trae nombre: el automático del código anterior se borra.
+    const cambiaNombre = nombreSql || (tiposObjeto && nombreAnterior);
+    if (cambiaNombre && nombreEsAutomatico && nombreSql !== campos.objetoNombre) actualizarCampo('objetoNombre', nombreSql);
     if (!esSelectorVisible) return;
     const detectado = detectarTipoDiccionario(valor);
     if (detectado && detectado !== tipoRevision) ajustarTipo(detectado);
   };
   const nombresDelSql = extraerNombresObjetos(campos.sqlObject);
+  // Procedimientos: pestañas Procedimiento · Función · Script de datos (usuaria, 29 nov.). Genesis elige sola al pegar;
+  // lo que elija la usuaria vale mientras el código siga siendo del mismo tipo detectado.
+  const tiposObjeto = revision.tiposObjeto;
+  const detectado = tiposObjeto ? detectarTipoObjeto(campos.sqlObject) : null;
+  const [objetoElegido, setObjetoElegido] = useState(null);
+  const tipoObjeto = objetoElegido && objetoElegido.para === detectado ? objetoElegido.tipo : detectado ?? 'procedimiento';
+  const objeto = tiposObjeto ? tiposObjeto[tipoObjeto] : null;
+  const elegidoSolo = Boolean(detectado) && !(objetoElegido && objetoElegido.para === detectado);
+  // La revisión usa las reglas de la pestaña elegida (función: FN_, esquema, extensión y encabezado).
+  useEffect(() => {
+    if (tiposObjeto && campos.tipoObjeto !== tipoObjeto) actualizarCampo('tipoObjeto', tipoObjeto);
+  }, [tiposObjeto, tipoObjeto, campos.tipoObjeto, actualizarCampo]);
+  const ICONOS_OBJETO = { procedimiento: <IconoCodigo />, funcion: <IconoFuncion />, script: <IconoArchivo /> };
+  const pestanasObjeto = tiposObjeto && (
+    <div className="pestanas-objeto" role="tablist" aria-label="Tipo de objeto">
+      {Object.entries(tiposObjeto).map(([id, tipo]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={tipoObjeto === id}
+          className={tipoObjeto === id ? 'pestana-objeto activa' : 'pestana-objeto'}
+          onClick={() => setObjetoElegido({ tipo: id, para: detectado })}
+        >
+          {ICONOS_OBJETO[id]}
+          {tipo.etiqueta}
+          {tipoObjeto === id && elegidoSolo && <span className="pestana-objeto-detectado">Detectado</span>}
+        </button>
+      ))}
+    </div>
+  );
   const tieneDiccionario = Boolean(revision.diccionario);
   const tieneIndices = Boolean(revision.indices);
   // La cajita de índices está plegada: se abre con «Agregar índices» o si ya trae código.
@@ -246,7 +281,7 @@ export function AuditoriaWorkspace({ vista }) {
             )}
 
             <div className="field-group">
-              <label className="field-label" htmlFor={`${ids}-objeto`}>{revision.etiquetaObjeto}</label>
+              <label className="field-label" htmlFor={`${ids}-objeto`}>{objeto?.nombre ?? revision.etiquetaObjeto}</label>
               <CampoNombre
                 id={`${ids}-objeto`}
                 valor={campos.objetoNombre}
@@ -318,10 +353,11 @@ export function AuditoriaWorkspace({ vista }) {
             <TarjetaEditor
               className={tieneDiccionario ? 'field-card-primary' : 'field-card-primary field-card-full'}
               numero={1}
-              etiqueta={revision.sql.etiqueta}
+              etiqueta={(objeto?.sql ?? revision.sql).etiqueta}
               htmlFor={`${ids}-sql`}
               estado="Requerido"
-              ayuda={revision.sql.ayuda}
+              ayuda={(objeto?.sql ?? revision.sql).ayuda}
+              pestanas={pestanasObjeto}
               acciones={
                 <button type="button" className="link-btn" onClick={restaurarEjemplo} title="Volver a cargar el script de ejemplo">
                   <IconoRestaurar />
@@ -338,7 +374,7 @@ export function AuditoriaWorkspace({ vista }) {
                 }}
                 marcadas={marcadasEn('objeto')}
                 enfocar={enfocarEn('objeto')}
-                placeholder="CREATE PROCEDURE ..."
+                placeholder={objeto?.placeholder ?? 'CREATE PROCEDURE ...'}
               />
             </TarjetaEditor>
 

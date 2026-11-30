@@ -368,7 +368,7 @@ h3.section-title {
 }
 
 .agregar-esquema:hover {
-  border-color: rgba(227, 6, 19, 0.18);
+  /* Solo se eleva; sin borde rojo (usuaria, 29 nov.). */
   box-shadow: 0 2px 4px rgba(17, 17, 26, 0.06), 0 14px 26px -14px rgba(17, 17, 26, 0.35);
   transform: translateY(-1px);
 }
@@ -1161,4 +1161,89 @@ select.campo-icono-tipo {
   color: var(--red-main);
   font-weight: 700;
   opacity: 1;
+}
+
+/* Procedimientos: pestañas Procedimiento · Función · Script de datos sobre la cajita del código (usuaria, 29 nov.).
+   Franja gris pegada arriba de la tarjeta; la pestaña activa es una «carpeta» blanca con filo rojo arriba que se une
+   con la cabecera. «De negocio | Del motor» no cambia. */
+.pestanas-objeto {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px 0;
+  border-radius: 12px 12px 0 0;
+  background: #f4f4f7;
+}
+
+.pestana-objeto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px 12px;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.pestana-objeto svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pestana-objeto:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.pestana-objeto.activa {
+  position: relative;
+  background: var(--bg-card);
+  box-shadow: 0 -4px 10px -6px rgba(17, 17, 26, 0.18);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Filo rojo recto arriba (un borde con esquinas redondas se curvaba por los costados). */
+.pestana-objeto.activa::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--red-main);
+}
+
+.pestana-objeto.activa svg {
+  color: var(--red-main);
+}
+
+.pestana-objeto-detectado {
+  padding: 2px 8px;
+  border-radius: 20px;
+  background: #f1f1f4;
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* La cabecera de la cajita se une con la pestaña activa: sin esquinas redondas arriba. */
+.field-card-con-pestanas .field-card-heading {
+  border-radius: 0 0 12px 12px;
+}
+
+[data-theme='dark'] .pestanas-objeto {
+  background: var(--bg-subtle);
+}
+
+[data-theme='dark'] .pestana-objeto-detectado {
+  background: var(--bg-subtle);
 }

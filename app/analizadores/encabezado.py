@@ -32,6 +32,21 @@ from typing import List, NamedTuple, Optional, Tuple
 from app.analizadores.comentario_sin_apertura import encabezado_sin_abrir
 
 _PROCEDIMIENTO = re.compile(r"\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\b", re.IGNORECASE)
+# Funciones (usuaria, 29 nov.): el encabezado se revisa igual que en los procedimientos.
+_FUNCION = re.compile(r"\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?FUNCTION\b", re.IGNORECASE)
+
+
+def _objeto(limpio: str, funcion: bool):
+    return (_FUNCION if funcion else _PROCEDIMIENTO).search(limpio)
+
+
+def _de_la_funcion(texto: str, funcion: bool) -> str:
+    """Los textos dicen «procedimiento»; en una función dicen «función»."""
+    if not funcion:
+        return texto
+    return (texto.replace("el procedimiento creado", "la función creada")
+            .replace("el nombre del procedimiento", "el nombre de la función")
+            .replace("del procedimiento", "de la función").replace("el procedimiento", "la función"))
 _COMENTARIO = re.compile(r"/\*[\s\S]*?(?:\*/|$)|--[^\n]*")
 
 # Cada dato con su etiqueta y un valor en la misma línea («Autor | LMPE» o «Autor: LMPE»). La fila de títulos de
@@ -65,6 +80,14 @@ _DATOS = (
                 r"|^[\s*|/'-]*(?:\d{4}[-/.]\d{2}[-/.]\d{2}|\d{2}[-/.]\d{2}[-/.]\d{4})[ \t]+\w{2,12}[ \t]+\w",
                 re.IGNORECASE | re.MULTILINE)),
     ("el ejemplo de ejecución (EXEC)", re.compile(_EXEC, re.IGNORECASE)),
+)
+# Una función no se ejecuta con EXEC: su ejemplo es «SELECT … FROM esquema.FN_X(…)» o «SELECT esquema.FN_X(…)»
+# (CONTABILIDAD.FN_Reprog956_Percibido, usuaria, 29 nov.). Lo demás se pide igual.
+_SELECT_DE_FUNCION = r"\bSELECT\b[^\n]*\w\s*\(|" + _EXEC
+_DATOS_FUNCION = tuple(
+    (dato, patron) if not dato.startswith("el ejemplo") else
+    ("el ejemplo de ejecución (SELECT)", re.compile(_SELECT_DE_FUNCION, re.IGNORECASE))
+    for dato, patron in _DATOS
 )
 
 # Texto de la usuaria (8 nov.).
@@ -128,14 +151,19 @@ def comentarios_del_encabezado(texto: str, limpio: str) -> List[str]:
     return [c.texto for c in _comentarios(zona)]
 
 
-def encabezado_observado(texto: str, limpio: str) -> Optional[Tuple[int, str]]:
+def encabezado_observado(texto: str, limpio: str, funcion: bool = False) -> Optional[Tuple[int, str]]:
     """(posición, mensaje) si el procedimiento no tiene encabezado o le faltan datos; None si está completo.
 
-    `limpio` es el texto sin comentarios con las mismas posiciones. Solo se revisan procedimientos.
+    `limpio` es el texto sin comentarios con las mismas posiciones. Con funcion=True se revisa el CREATE/ALTER FUNCTION.
     """
-    procedimiento = _PROCEDIMIENTO.search(limpio)
+    procedimiento = _objeto(limpio, funcion)
     if not procedimiento:
         return None
+    observado = _encabezado_observado(texto, limpio, procedimiento)
+    return (observado[0], _de_la_funcion(observado[1], funcion)) if observado else None
+
+
+def _encabezado_observado(texto: str, limpio: str, procedimiento) -> Optional[Tuple[int, str]]:
     zona = texto[:_inicio_del_cuerpo(limpio, procedimiento.end())]
     comentarios = _comentarios(zona)
     encabezado = "\n".join(c.texto for c in comentarios)
@@ -144,7 +172,8 @@ def encabezado_observado(texto: str, limpio: str) -> Optional[Tuple[int, str]]:
             f"Se identificó que el procedimiento no cuenta con un encabezado de documentación. "
             f"{QUE_HACER_SIN_ENCABEZADO}"
         )
-    faltan = [dato for dato, patron in _DATOS if not patron.search(encabezado)]
+    faltan = [dato for dato, patron in (_DATOS_FUNCION if _FUNCION.match(limpio, procedimiento.start()) else _DATOS)
+              if not patron.search(encabezado)]
     # Etiqueta casi igual a la esperada («DESCRPICION: VALORIZA EL CHEQUE…»): el dato está, solo mal rotulado. No se
     # dice que falta; se avisa en la misma observación, que es de severidad baja (usuaria, 22 nov.: «muy secundario»).
     mal_escritas = []
@@ -214,6 +243,12 @@ _NOMBRE_EN_ENCABEZADO = re.compile(
     rf"(?P<nombre>{_REFERENCIA})",
     re.IGNORECASE | re.MULTILINE,
 )
+# Funciones: también «' Nombre : …» (encabezado con apóstrofo, como CONTABILIDAD.FN_Reprog956_Percibido) y «Función:».
+_NOMBRE_EN_ENCABEZADO_FUNCION = re.compile(
+    rf"^[\s*|/'-]*(?:Nombre(?:\s+de\s+la\s+funci[oó]n)?|Funci[oó]n|Function|Objeto|Name)\s*[|:]\s*"
+    rf"(?P<nombre>{_REFERENCIA})",
+    re.IGNORECASE | re.MULTILINE,
+)
 _NOMBRE_DEL_OBJETO = re.compile(rf"\s+(?P<nombre>{_REFERENCIA})")
 
 
@@ -223,17 +258,17 @@ def _partes(nombre: str) -> List[str]:
     return partes[-2:]
 
 
-def nombre_del_encabezado_distinto(texto: str, limpio: str) -> Optional[Tuple[int, str, str]]:
+def nombre_del_encabezado_distinto(texto: str, limpio: str, funcion: bool = False) -> Optional[Tuple[int, str, str]]:
     """(posición, nombre del encabezado, nombre del procedimiento) si el encabezado nombra otro objeto; None si
     coinciden o el encabezado no indica nombre. Mayúsculas, corchetes y la base no cuentan; el esquema solo si los
     dos lo indican (PA_X contra DBO.PA_X es el mismo)."""
-    procedimiento = _PROCEDIMIENTO.search(limpio)
+    procedimiento = _objeto(limpio, funcion)
     objeto = _NOMBRE_DEL_OBJETO.match(limpio, procedimiento.end()) if procedimiento else None
     if not objeto:
         return None
     zona = texto[:_inicio_del_cuerpo(limpio, procedimiento.end())]
     for comentario in _comentarios(zona):
-        for indicado in _NOMBRE_EN_ENCABEZADO.finditer(comentario.texto):
+        for indicado in (_NOMBRE_EN_ENCABEZADO_FUNCION if funcion else _NOMBRE_EN_ENCABEZADO).finditer(comentario.texto):
             nombre = indicado.group("nombre")
             if "_" not in nombre and "." not in nombre:
                 continue  # «NOMBRE: Juan»: no es un nombre de objeto
@@ -247,8 +282,8 @@ def nombre_del_encabezado_distinto(texto: str, limpio: str) -> Optional[Tuple[in
     return None
 
 
-def mensaje_nombre_encabezado_distinto(del_encabezado: str, del_objeto: str) -> str:
+def mensaje_nombre_encabezado_distinto(del_encabezado: str, del_objeto: str, funcion: bool = False) -> str:
     # Texto de la usuaria (19 nov.).
-    return (f"Se identificó que el encabezado indica el nombre {del_encabezado}, mientras que el procedimiento se crea "
+    return _de_la_funcion(f"Se identificó que el encabezado indica el nombre {del_encabezado}, mientras que el procedimiento se crea "
             f"como {del_objeto}. Se recomienda actualizar el nombre indicado en el encabezado para que coincida con el "
-            f"procedimiento creado y mantener la documentación alineada con el objeto.")
+            f"procedimiento creado y mantener la documentación alineada con el objeto.", funcion)
