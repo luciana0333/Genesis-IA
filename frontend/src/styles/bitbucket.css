@@ -4,14 +4,15 @@
  * suave y amplia, esquinas casi rectas y etiquetas en mayúsculas espaciadas.
  */
 :root {
-  --bb-velo: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.86) 45%, rgba(245, 245, 247, 0.97) 100%);
+  /* Idea 3 (usuaria, 29 nov.): velo suave; la foto aparece de a poco hacia abajo (ver .bb-portada-fondo). */
+  --bb-velo: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.55));
   --bb-sombra: 0 24px 50px -30px rgba(17, 17, 26, 0.3), 0 2px 8px rgba(17, 17, 26, 0.04);
   --bb-gris: #f5f7fb;
   --bb-numero: #c4c4cc;
 }
 
 :root[data-theme="dark"] {
-  --bb-velo: linear-gradient(180deg, rgba(14, 14, 18, 0.9) 0%, rgba(14, 14, 18, 0.84) 45%, rgba(14, 14, 18, 0.97) 100%);
+  --bb-velo: linear-gradient(180deg, rgba(14, 14, 18, 0.55), rgba(14, 14, 18, 0.7));
   --bb-sombra: 0 24px 50px -26px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.3);
   --bb-gris: #1e1e25;
   --bb-numero: #55555f;
@@ -68,6 +69,18 @@
   overflow: hidden;
   padding: 72px 24px 76px;
   text-align: center;
+  /* Idea 3 (usuaria, 29 nov.): blanco arriba y, al final, un filo rojo fino que separa la portada del pie. */
+  background: var(--bg-card);
+}
+
+.bb-portada::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--red-main) 30%, var(--red-main) 70%, transparent);
 }
 
 /* Foto del centro de datos en blanco y negro, bajo un velo de color: se insinúa sin competir con el texto. */
@@ -75,9 +88,12 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--bb-velo), url('../assets/centro-datos.png') center 40% / cover no-repeat;
+  background: var(--bb-velo), url('../assets/centro-datos.png') center 60% / cover no-repeat;
   filter: grayscale(1);
   pointer-events: none;
+  /* La foto aparece de a poco: apenas arriba (se insinúa desde el inicio), entera abajo. */
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.35) 25%, rgba(0, 0, 0, 0.75) 60%, #000 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.35) 25%, rgba(0, 0, 0, 0.75) 60%, #000 100%);
 }
 
 .bb-portada-contenido {
