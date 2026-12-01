@@ -72,6 +72,8 @@ def analizar_plan_completo(
             "codigo": getattr(hallazgo, "codigo", None),
             # Riesgo identificado por Genesis (sin alerta de SQL Server): va aparte, debajo de los demás.
             "complementario": getattr(hallazgo, "complementario", False),
+            # Table Scan: una fila por tabla (tamaño, recomendación y su imagen) para la ficha de la usuaria.
+            "tablas": getattr(hallazgo, "tablas", None),
         })
 
     operadores_serializados = [

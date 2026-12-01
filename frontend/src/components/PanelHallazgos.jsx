@@ -172,6 +172,8 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
   // en la tabla (ALTER, «Validar documentación existente»; texto de la usuaria, 20 nov.).
   const introTabla = enTabla && !intro ? (problema.match(/^[\s\S]*?[.?](?=\s+[A-ZÁÉÍÓÚÑ¿(]|$)/)?.[0] ?? problema) : null;
   // Tablas sin NOLOCK desde 3: cada tabla en su cajita, una al lado de otra (opción A de la usuaria, 8 nov.).
+  // Table Scan de Planes con una fila por tabla: su ficha (escala, tabla e imágenes) reemplaza el texto.
+  const fichaPropia = Boolean(hallazgo.tablas?.length);
   const enCajitas = !enTabla && Boolean(intro) && Boolean(CAJITAS_DESDE[hallazgo.regla])
     && ocurrencias.length >= CAJITAS_DESDE[hallazgo.regla];
 
@@ -187,6 +189,8 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
       </header>
 
       <div className="finding-body">
+        {/* Con su propia ficha (Table Scan con su detalle por tabla), el texto lo arma esa ficha. */}
+        {!fichaPropia && (<>
         {(intro || introTabla) && <p className="finding-message">{intro || introTabla}</p>}
         {enTabla ? (
           tablaTipos
@@ -222,6 +226,7 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
             <span className="finding-label">Qué hacer:</span> <MensajeResaltado texto={solucion} />
           </p>
         )}
+        </>)}
         {hallazgo.codigo && (
           <pre className="finding-code">
             {tokenizarSql(hallazgo.codigo).map((fragmento, indice) => (

@@ -98,12 +98,15 @@ def _punto_y_coma(h: Dict) -> Partes:
 
 def _throw_transaccion(h: Dict) -> Partes:
     return (f"Se identificó un THROW después de un {h['instruccion']} sin «;», por lo que SQL Server lo toma como el "
-            f"nombre de la transacción y el error nunca se relanza.",
-            # Probado en SQL Server (9 nov.): ROLLBACK busca una transacción llamada THROW (error 6401); COMMIT ignora
-            # el nombre, confirma y sigue sin error.
-            f"Agregar «;» al final del {h['instruccion']}, ya que sin él "
-            + ("falla al ejecutarse (error 6401) y el error original se pierde." if h["instruccion"].startswith("ROLLBACK")
-               else "el error original se pierde y el código continúa como si no hubiera fallado."))
+            f"nombre de la transacción.",
+            # Probado en SQL Server (9 y 30 nov.): el procedimiento se crea y se ejecuta normal; solo cuando ocurre un
+            # error, ROLLBACK busca una transacción llamada THROW (error 6401, la transacción queda abierta) o, si no
+            # hay transacción, el error se pierde en silencio. COMMIT ignora el nombre, confirma y sigue sin error.
+            # Medio, no crítico (usuaria, 30 nov.): no impide ejecutar el procedimiento.
+            f"Se recomienda agregar «;» al final del {h['instruccion']}, ya que, si ocurre un error, "
+            + ("este no se relanza: se pierde o se reemplaza por el error 6401 y la transacción puede quedar abierta."
+               if h["instruccion"].startswith("ROLLBACK")
+               else "este se pierde y el código continúa como si no hubiera fallado."))
 
 
 def _throw_alias(h: Dict) -> Partes:
@@ -555,12 +558,32 @@ def _columnas_por_tabla(hechos: List[Dict]) -> List[Tuple[str, List[Tuple[str, s
 
 
 def _columnas_de_una_tabla(columnas: List[Tuple[str, str]], separador=_enumerar) -> str:
-    """«nIdDescTrx, nMonto (a través de #M)»: si todas llegan por la misma temporal, se dice una sola vez."""
-    caminos = {por for _, por in columnas}
-    if len(caminos) == 1:
-        por = caminos.pop()
-        return separador([c for c, _ in columnas]) + (f" (a través de {por})" if por else "")
-    return separador([c + (f" (a través de {por})" if por else "") for c, por in columnas])
+    """
+    «nIdDescTrx, nMonto (a través de #M)»: cada columna una sola vez, y las que llegan por los mismos caminos juntas
+    (usuaria, 30 nov.: «nCapVig, …, nCapVig (a través de #Det)» repetía columnas): «nCapVig y nCapJud (directamente
+    y a través de #Det) y provision_real (a través de #Det.nProvisionReal)».
+    """
+    return separador([separador(nombres) + por for nombres, por in _grupos_por_camino(columnas)])
+
+
+def _grupos_por_camino(columnas: List[Tuple[str, str]]) -> List[Tuple[List[str], str]]:
+    """[(columnas, « (a través de #T)»)]: cada columna una sola vez, juntas las que llegan por los mismos caminos."""
+    caminos_de: Dict[str, Tuple[str, List[str]]] = {}
+    for columna, por in columnas:
+        _, caminos = caminos_de.setdefault(columna.lower(), (columna, []))
+        if por not in caminos:
+            caminos.append(por)
+    grupos: Dict[Tuple[str, ...], List[str]] = {}
+    for nombre, caminos in caminos_de.values():
+        grupos.setdefault(tuple(caminos), []).append(nombre)
+
+    def por_donde(caminos: Tuple[str, ...]) -> str:
+        temporales = [c for c in caminos if c]
+        if not temporales:
+            return ""
+        return f" ({'directamente y ' if '' in caminos else ''}a través de {_enumerar(temporales)})"
+
+    return [(nombres, por_donde(caminos)) for caminos, nombres in grupos.items()]
 
 
 def _isnull_validar(h: Dict) -> Partes:
@@ -579,15 +602,15 @@ def mensaje_isnull_validar_partes(hechos: List[Dict]) -> Partes:
     if len(por_tabla) >= TABLAS_PARA_VER_EN_TABLA:
         detalle = "; ".join(f"{tabla}: {_columnas_de_una_tabla(columnas, ', '.join)}" for tabla, columnas, _ in por_tabla)
         return f"Se identificó el uso de ISNULL en las siguientes columnas: {detalle}.", que_hacer
+    # «NIDDESCTRX de DBO.MOVCAP (a través de #MovimientosBase)», «nSaldo y nMora de dbo.Credito»; si llegan por
+    # caminos distintos, cada grupo de columnas con el suyo.
     partes = []
     for tabla, columnas, _ in por_tabla:
-        caminos = {por for _, por in columnas}
-        if len(caminos) == 1:
-            # «NIDDESCTRX de DBO.MOVCAP (a través de #MovimientosBase)», «nSaldo y nMora de dbo.Credito».
-            por = caminos.pop()
-            partes.append(f"{_enumerar([c for c, _ in columnas])} de {tabla}" + (f" (a través de {por})" if por else ""))
+        grupos = _grupos_por_camino(columnas)
+        if len(grupos) == 1:
+            nombres, por = grupos[0]
+            partes.append(f"{_enumerar(nombres)} de {tabla}{por}")
         else:
-            # Columnas de la misma tabla que llegan por caminos distintos: cada una con el suyo.
             partes.append(f"{_columnas_de_una_tabla(columnas)} de {tabla}")
     sujeto = "la columna" if not varias else "las columnas"
     return f"Se identificó el uso de ISNULL en {sujeto} {_enumerar(partes)}.", que_hacer
@@ -745,7 +768,7 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "PUNTO_Y_COMA_FALTANTE": (Severidad.CRITICO, _punto_y_coma),
     "PUNTO_Y_COMA_ANTES_DE_WITH": (Severidad.CRITICO, _punto_y_coma),
     "THROW_TOMADO_COMO_ALIAS": (Severidad.CRITICO, _throw_alias),
-    "THROW_TOMADO_COMO_TRANSACCION": (Severidad.CRITICO, _throw_transaccion),
+    "THROW_TOMADO_COMO_TRANSACCION": (Severidad.MEDIO, _throw_transaccion),
     "VARIABLE_NO_DECLARADA": (Severidad.CRITICO, _no_declarada),
     "VARIABLE_DECLARADA_DOS_VECES": (Severidad.CRITICO, _dos_veces),
     "UNION_COLUMNAS_DISTINTAS": (Severidad.CRITICO, _union),
@@ -945,7 +968,7 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     "DOS_IDENTITY": ("tablas que definen más de una columna IDENTITY", lambda h: f"{h['tabla']} ({h['cantidad']})",
                      None),
     "THROW_TOMADO_COMO_TRANSACCION": ("THROW después de un COMMIT o ROLLBACK sin «;», que SQL Server toma como el "
-                                      "nombre de la transacción, por lo que el error nunca se relanza",
+                                      "nombre de la transacción",
                                       lambda h: f"después de {h['instruccion']}", None),
     "VARIABLE_DECLARADA_DOS_VECES": ("variables que se declaran dos veces", lambda h: h["variable"], None),
     "CTE_NOMBRE_REPETIDO": ("CTE que se definen dos veces en el mismo WITH", lambda h: h["cte"], None),
@@ -1036,8 +1059,9 @@ _QUE_HACER_EN_PLURAL = {
                        "no podrá crearlas (error 8110).",
     "DOS_IDENTITY": "Dejar una sola en cada tabla, ya que una tabla solo puede tener una columna IDENTITY y SQL Server "
                     "no podrá crearlas (error 2744).",
-    "THROW_TOMADO_COMO_TRANSACCION": "Agregar «;» al final de cada COMMIT o ROLLBACK, ya que sin él el error original "
-                                     "se pierde (con ROLLBACK, además, falla al ejecutarse con el error 6401).",
+    "THROW_TOMADO_COMO_TRANSACCION": "Se recomienda agregar «;» al final de cada COMMIT o ROLLBACK, ya que, si ocurre "
+                                     "un error, este no se relanza (con ROLLBACK, además, se reemplaza por el error "
+                                     "6401 y la transacción puede quedar abierta).",
     "VARIABLE_DECLARADA_DOS_VECES": "Dejar una sola declaración de cada una o usar otro nombre, ya que SQL Server no "
                                     "ejecutará el código (error 134).",
     "BREAK_FUERA_DE_WHILE": "Retirarlas o ubicarlas dentro del WHILE, ya que BREAK y CONTINUE solo funcionan dentro de "

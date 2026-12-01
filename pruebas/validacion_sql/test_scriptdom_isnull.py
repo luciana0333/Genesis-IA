@@ -161,3 +161,21 @@ class ConsultaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IsnullSinRepetirColumnasTest(unittest.TestCase):
+    """Caso real (30 nov., DUN.PA_Proyeccion_Ins_ConsolidadoProyecciones): la misma columna leída directo de la tabla
+    y a través de una temporal salía dos veces («nCapVig, …, nCapVig (a través de #Det)»)."""
+
+    def test_cada_columna_una_sola_vez_con_sus_caminos(self):
+        from app.analizadores.scriptdom_mensajes import mensaje_isnull_validar_partes
+        tabla = "BI.TABLON.CarteraCreditos"
+        hechos = [{"tabla": tabla, "columna": c, "linea": 181} for c in ("nCapVig", "nCapJud")]
+        hechos += [{"tabla": tabla, "columna": c, "linea": 258, "temporal": "#Det", "columnaTemporal": c}
+                   for c in ("nCapVig", "nCapJud")]
+        hechos.append({"tabla": tabla, "columna": "provision_real", "linea": 259, "temporal": "#Det",
+                       "columnaTemporal": "nProvisionReal"})
+        problema, _ = mensaje_isnull_validar_partes(hechos)
+        self.assertEqual(problema, "Se identificó el uso de ISNULL en las columnas nCapVig y nCapJud (directamente y "
+                                   "a través de #Det) y provision_real (a través de #Det.nProvisionReal) de "
+                                   "BI.TABLON.CarteraCreditos.")

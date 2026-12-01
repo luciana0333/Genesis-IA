@@ -35,6 +35,7 @@ import {
   Briefcase,
   Inbox,
   Info,
+  KeyRound,
   ListChecks,
   Lock,
   MemoryStick,
@@ -119,6 +120,7 @@ export const IconoSeveridadCritica = crearIcono(OctagonAlert);
 export const IconoSeveridadAlta = crearIcono(TriangleAlert);
 export const IconoSeveridadMedia = crearIcono(CircleAlert);
 export const IconoSeveridadBaja = crearIcono(Info);
+export const IconoLlave = crearIcono(KeyRound);
 
 // Métricas del plan de ejecución
 export const IconoRejilla = crearIcono(Workflow);

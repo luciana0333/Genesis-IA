@@ -11,6 +11,7 @@ import { TarjetaMetrica } from '../../components/TarjetaMetrica';
 import { formatearKb } from '../../utils/hallazgos';
 import { CampoLimite } from './CampoLimite';
 import { CapturaHallazgo } from './CapturaHallazgo';
+import { FichaTableScan } from './FichaTableScan';
 import { DiagramaPlan } from './DiagramaPlan';
 import { MetricasLote, NavegacionLote, ResumenLote } from './ResumenLote';
 import { ORDEN_INICIAL } from './ordenLote';
@@ -277,14 +278,16 @@ export function PlanesWorkspace() {
               estado={estadoPanel}
               hallazgos={analisis?.hallazgos}
               mostrarLinea={false}
-              accionesHallazgo={(hallazgo) => (
-                <CapturaHallazgo
-                  hallazgo={hallazgo}
-                  sentencias={analisis?.diagrama}
-                  archivo={analisis?.archivo}
-                  onIrAlPlan={(destino) => setFoco({ ...destino, analisis })}
-                />
-              )}
+              accionesHallazgo={(hallazgo) => {
+                const comun = {
+                  hallazgo,
+                  sentencias: analisis?.diagrama,
+                  archivo: analisis?.archivo,
+                  onIrAlPlan: (destino) => setFoco({ ...destino, analisis }),
+                };
+                // Table Scan con su detalle por tabla: la ficha de la opción K (una imagen por tabla).
+                return hallazgo.tablas?.length ? <FichaTableScan {...comun} /> : <CapturaHallazgo {...comun} />;
+              }}
               textos={{
                 inicialTitulo: 'Listo para analizar tu plan',
                 pasos: [

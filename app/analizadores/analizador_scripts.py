@@ -10,8 +10,9 @@ Revisión de scripts de datos (INSERT, UPDATE, DELETE que se ejecutan una vez) e
   ponerla, para tener control si algo falla. Validar la transacción abierta
   (@@TRANCOUNT) y las columnas del INSERT contra sus valores ya los marca el Validador SQL Server.
 - Tabla sin esquema (media): SQL Server la busca primero en el esquema del usuario.
-- INSERT a una tabla física sin lista de columnas (alta): si la tabla cambia, falla o guarda en columnas equivocadas.
-  Solo cuando es de verdad un riesgo: no a tablas temporales ni a variables de tabla («que no sea muy al extremo»).
+- INSERT a una tabla física sin lista de columnas (baja desde el 1 dic.: el INSERT funciona hoy; solo falla si la tabla
+  cambia, y en scripts no somos tan exigentes). No a tablas temporales ni a variables de tabla («que no sea muy al
+  extremo»).
 """
 
 import re
@@ -30,6 +31,9 @@ _NOMBRE = rf"(?P<nombre>{_PARTE}(?:\s*\.\s*{_PARTE}){{0,3}})"
 _NO_APLICA = {
     "ENCABEZADO_PROCEDIMIENTO", "NOMBRE_ENCABEZADO_DISTINTO", "CREATE_OR_ALTER", "VARIABLE_SIN_PREFIJO_TIPO",
     "PARAMETRO_SIN_PREFIJO_TIPO", "TEMPORAL_EXTERNA",
+    # En un script de datos el WHILE se deja pasar (usuaria, 30 nov., 215PSN2026_INSERT_HIST: recorre los meses y
+    # ejecuta un procedimiento por mes). En scripts se revisa que estén completos y bien hechos, sin tanta exigencia.
+    "WHILE_PROHIBIDO",
 }
 _NO_APLICA_PREFIJOS = ("PROCEDIMIENTO_", "FUNCION_", "ENCABEZADO_FUNCION")
 
@@ -121,13 +125,36 @@ def _validar_insert_sin_columnas(texto: str, limpio: str) -> List[Hallazgo]:
         nombre = _limpio(insert.group("nombre"))
         if nombre.startswith(("#", "@")) or insert.group("siguiente") == "(":
             continue  # temporal, variable de tabla o ya trae la lista de columnas
+        siguiente = insert.group("siguiente").upper()
+        valores = _cantidad_de_valores(limpio, insert) if siguiente == "VALUES" else 0
+        envia = f" que envía {valores} {'valor' if valores == 1 else 'valores'}" if valores else ""
+        origen = "VALUES" if siguiente == "VALUES" else "EXEC" if siguiente.startswith("EXEC") else "SELECT"
+        # «Se identificó …» (lo encontrado) y «Se recomienda …» (el qué hacer), como el resto de mensajes (usuaria, 1 dic.).
         hallazgos.append(_hallazgo(
             texto, insert.start(), "SCRIPT_INSERT_SIN_COLUMNAS",
-            f"Se identificó un INSERT a {nombre} sin la lista de columnas. Indicar las columnas del INSERT "
-            f"(ej.: INSERT INTO {nombre} (columna1, columna2) VALUES …), ya que si la tabla cambia el script falla o "
-            f"guarda los datos en columnas equivocadas sin avisar.",
+            f"Se identificó un INSERT a {nombre}{envia} sin indicar sus columnas. Se recomienda indicarlas "
+            f"(ej.: INSERT INTO {nombre} (columna1, columna2, …) {origen} …), ya que así cada valor va a su columna "
+            f"aunque la tabla cambie.",
         ))
     return hallazgos
+
+
+def _cantidad_de_valores(limpio: str, insert: re.Match) -> int:
+    """«VALUES ('2100021', 'VERSION…', 1, FN(…))» → 4: cuenta por comas fuera de paréntesis (los textos ya vienen tapados)."""
+    apertura = re.match(r"\s*\(", limpio[insert.end():])
+    if not apertura:
+        return 0
+    profundidad, cantidad = 0, 1
+    for caracter in limpio[insert.end() + apertura.end():]:
+        if caracter == "(":
+            profundidad += 1
+        elif caracter == ")":
+            if profundidad == 0:
+                return cantidad
+            profundidad -= 1
+        elif caracter == "," and profundidad == 0:
+            cantidad += 1
+    return 0
 
 
 _MODIFICA = re.compile(

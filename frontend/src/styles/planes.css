@@ -1604,3 +1604,64 @@
 .plan-vista::-webkit-scrollbar-thumb {
   background: #b9b9c0;
 }
+
+/* --- Table Scan detectado (opción H de la usuaria, 30 nov.) ------------------------------------------------
+   Dos recuadros con el estilo de «Validar con el DBA» (sin borde, sombra suave): «Optimizar la consulta» (desde
+   1,000,000 filas) y «Evaluar la PK CLUSTERED». Cada tabla en un bloque gris claro con su tamaño y su imagen. */
+.ts-grupo { margin-top: 14px; }
+.ts-grupo + .ts-grupo { margin-top: 16px; }
+.ts-grupo .poco-comun-titulo { margin: 0; }
+.ts-grupo.pk .section-eyebrow { color: var(--red-main); }
+.ts-grupo-cuerpo { padding: 0 20px 18px; }
+.ts-grupo-que-hacer {
+  margin: 0 0 6px;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+.ts-bloques { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ts-bloque { padding: 11px 14px; border-radius: 4px; background: #f5f7fb; }
+:root[data-theme="dark"] .ts-bloque { background: rgba(255, 255, 255, 0.04); }
+.ts-bloque-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.ts-bloque-tabla {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.ts-bloque-tamano { margin-left: auto; color: var(--text-secondary); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ts-bloque-tamano b { color: var(--text-primary); font-weight: 700; }
+/* Acción repetida por tabla: enlace discreto alineado a la derecha (usuaria, 7 nov.). */
+.ts-ver-imagen {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: #be123c;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ts-ver-imagen svg { width: 14px; height: 14px; }
+.ts-ver-imagen:hover { text-decoration: underline; }
+.ts-ver-imagen:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* La imagen centrada en su bloque y, debajo, sus botones (usuaria, 30 nov.: «más bonitas, centradas»). */
+.ts-imagen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 20px -10px rgba(16, 24, 40, 0.16);
+}
+:root[data-theme="dark"] .ts-imagen { background: var(--bg-card); }
+.ts-imagen .captura-imagen { margin: 0; max-width: 100%; height: auto; border-color: #e4e7ee; border-radius: 4px; }
+.ts-imagen .captura-acciones { justify-content: center; }

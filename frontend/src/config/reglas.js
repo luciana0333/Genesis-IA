@@ -173,6 +173,7 @@ export const NOMBRES_REGLAS = {
   CARACTERES_DANADOS: 'Caracteres especiales dañados',
   COLUMNA_NUMERICA_CON_TEXTO: 'Comparación de columna numérica con texto',
   ENCABEZADO_PROCEDIMIENTO: 'Procedimiento sin encabezado completo',
+  ALTER_EN_PROCEDIMIENTO_NUEVO: 'Posible CREATE en lugar de ALTER',
   NOMBRE_ENCABEZADO_DISTINTO: 'Nombre del encabezado distinto al del procedimiento',
   PROCEDIMIENTO_SIN_PREFIJO_PA: 'Nombre sin prefijo PA_',
   PROCEDIMIENTO_NOMBRE_INCOMPLETO: 'Nombre de procedimiento incompleto',

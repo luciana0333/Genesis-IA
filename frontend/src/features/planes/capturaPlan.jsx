@@ -23,6 +23,9 @@ const REGLAS_COMPACTAS = new Set(['TABLE_SCAN_DETECTADO']);
 const POR_FILA_COMPACTA = 4;
 const ALTO_COMPACTO = 124; // del costo a la última línea del operador, sin la fila de abajo
 const MAXIMO_COMPACTOS = 8;
+const COMPACTO_RELLENO = 10; // aire entre el operador y el borde de su tarjeta
+const COMPACTO_MARGEN = 18; // aire alrededor de las tarjetas
+const ANCHO_MINIMO_COMPACTO = 300;
 const ALTO_PESTANA = 26;
 const SEPARACION = 18;
 const MAXIMO_NODOS = 4;
@@ -337,10 +340,13 @@ function bloque(sentencia, nodo, posiciones, ancho, y, regla, x = 0) {
   const marcadoRecuadro = conRecuadro ? `<g transform="translate(${xRecuadro} ${y + 4})">${contenidoRecuadroSvg}</g>` : '';
   const yDiagrama = y + Math.max(alto - 40, 0);
   const anchoBloque = compacto ? anchoRecorte : Math.max(ANCHO_RECORTE, xRecuadro + anchoRecuadro + 8);
+  // Compacto: sin marco propio; va dentro de su tarjeta (la dibuja crearCapturaPlan).
+  const marco = compacto ? ''
+    : `<rect x="${x + 0.5}" y="${yDiagrama + 0.5}" width="${anchoBloque - 1}" height="${altoRecorte - 1}" fill="none" stroke="#c9d3dc"/>`;
   const marcado = `
     <svg x="${x}" y="${yDiagrama}" width="${anchoRecorte}" height="${altoRecorte}"
          viewBox="${recorteX} ${recorteY} ${anchoRecorte} ${altoRecorte}">${diagrama}</svg>
-    <rect x="${x + 0.5}" y="${yDiagrama + 0.5}" width="${anchoBloque - 1}" height="${altoRecorte - 1}" fill="none" stroke="#c9d3dc"/>
+    ${marco}
     ${marcadoRecuadro}`;
   return { marcado, alto: yDiagrama - y + altoRecorte, ancho: anchoBloque };
 }
@@ -376,31 +382,48 @@ export async function crearCapturaPlan({ grupos, archivo, regla, todos = false }
   let bloques;
   let anchoTotal;
   let altoTotal;
-  let fondo = '';
+  let fondo;
   let detalleConsultas = '';
 
   if (compacto) {
-    // Cuadritos en filas de 4 (Table Scan), con la consulta encima si son varias.
-    let y = ALTO_PESTANA + 8;
-    anchoTotal = 0;
-    const etiquetaAlto = variasConsultas ? 20 : 0;
-    let xFila = 0; // cada cuadrito empieza donde terminó el anterior (cada uno con su ancho)
-    bloques = casos.map(({ sentencia, nodo, consultas: suyas }, indice) => {
-      const { posiciones, ancho } = posicionesDe(sentencia);
-      if (indice % POR_FILA_COMPACTA === 0) xFila = 0;
-      const x = xFila;
-      const yBloque = ALTO_PESTANA + 8 + Math.floor(indice / POR_FILA_COMPACTA) * (ALTO_COMPACTO + etiquetaAlto + SEPARACION);
-      const etiqueta = variasConsultas
-        ? `<text x="${x + 2}" y="${yBloque + 12}" font-size="${TAMANO}" font-weight="700" fill="#4a4a55">${etiquetaConsultas(suyas)}</text>`
-        : '';
-      const resultado = bloque(sentencia, nodo, posiciones, ancho, yBloque + etiquetaAlto, regla, x);
-      y = Math.max(y, yBloque + etiquetaAlto + resultado.alto + SEPARACION);
-      anchoTotal = Math.max(anchoTotal, x + resultado.ancho);
-      xFila = x + resultado.ancho + SEPARACION;
-      return etiqueta + resultado.marcado;
-    });
-    altoTotal = y - SEPARACION + 8;
+    // Table Scan (usuaria, 30 nov.: «más bonitas, centradas»): cada operador en su tarjeta blanca con sombra suave,
+    // en filas de 4, y las filas centradas en la imagen. Si son varias consultas, cada tarjeta lleva la suya encima.
     if (!variasConsultas) detalleConsultas = ` · Consulta ${consultas[0]}`;
+    const etiquetaAlto = variasConsultas ? 20 : 0;
+    const relleno = COMPACTO_RELLENO;
+    const dibujados = casos.map(({ sentencia, nodo, consultas: suyas }) => {
+      const { posiciones, ancho } = posicionesDe(sentencia);
+      return { suyas, ...bloque(sentencia, nodo, posiciones, ancho, 0, regla) };
+    });
+    const filas = [];
+    dibujados.forEach((d, indice) => {
+      if (indice % POR_FILA_COMPACTA === 0) filas.push([]);
+      filas.at(-1).push(d);
+    });
+    const anchoTarjeta = (d) => d.ancho + relleno * 2;
+    const anchoFila = (fila) => fila.reduce((suma, d) => suma + anchoTarjeta(d), 0) + SEPARACION * (fila.length - 1);
+    const anchoContenido = Math.max(...filas.map(anchoFila));
+    anchoTotal = Math.max(anchoContenido + COMPACTO_MARGEN * 2, medir(nombreArchivo + detalleConsultas) + 44, ANCHO_MINIMO_COMPACTO);
+    const altoTarjeta = ALTO_COMPACTO + relleno * 2;
+    const tarjetas = [];
+    bloques = filas.flatMap((fila, numeroFila) => {
+      let x = (anchoTotal - anchoFila(fila)) / 2;
+      const y = ALTO_PESTANA + COMPACTO_MARGEN + numeroFila * (etiquetaAlto + altoTarjeta + SEPARACION);
+      return fila.map(({ suyas, marcado, ancho }) => {
+        const etiqueta = variasConsultas
+          ? `<text x="${x + 2}" y="${y + 12}" font-size="${TAMANO}" font-weight="700" fill="#4a4a55">${etiquetaConsultas(suyas)}</text>`
+          : '';
+        tarjetas.push(`<rect x="${x}" y="${y + etiquetaAlto}" width="${ancho + relleno * 2}" height="${altoTarjeta}" rx="6"
+          fill="#ffffff" stroke="#e4e7ee" filter="url(#sombra)"/>`);
+        const contenido = `<g transform="translate(${x + relleno} ${y + etiquetaAlto + relleno})">${marcado}</g>`;
+        x += ancho + relleno * 2 + SEPARACION;
+        return etiqueta + contenido;
+      });
+    });
+    altoTotal = ALTO_PESTANA + COMPACTO_MARGEN * 2 + filas.length * (etiquetaAlto + altoTarjeta) + (filas.length - 1) * SEPARACION;
+    fondo = `<defs><filter id="sombra" x="-10%" y="-10%" width="120%" height="130%">
+        <feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#111827" flood-opacity="0.10"/></filter></defs>
+      ${tarjetas.join('')}`; // fondo blanco, igual que las demás capturas (usuaria, 30 nov.)
   } else {
     // Idea 2 elegida por la usuaria (25 nov.): cada recorte en una tarjeta blanca con sombra suave, con su cabecera
     // gris redondeada («Consulta 12», «Consultas 16 y 17») y el número «01» en cursiva; la pestaña lleva solo el archivo.
