@@ -62,6 +62,22 @@ class TestScripts(unittest.TestCase):
             with self.subTest(sql=sql):
                 self.assertNotIn("SCRIPT_INSERT_SIN_COLUMNAS", _reglas(TRY.format(cuerpo=sql)))
 
+    def test_insert_sin_columnas_es_bajo_y_cuenta_los_valores(self):
+        """61PSO2026_SCRIPT01 (usuaria, 1 dic.): mensaje suave, severidad baja y cuántos valores envía."""
+        sql = "  INSERT INTO ConstSistema VALUES ('2100021', 'VERSION, ACTIVA', 1, DBO.FN_UltimaActualizacion('JGYA', 2));"
+        hallazgo = next(h for h in verificar_script(TRY.format(cuerpo=sql)) if h.regla == "SCRIPT_INSERT_SIN_COLUMNAS")
+        self.assertEqual(hallazgo.severidad.value, "bajo")
+        self.assertEqual(hallazgo.mensaje,
+                         "Se identificó un INSERT a ConstSistema que envía 4 valores sin indicar sus columnas. Se "
+                         "recomienda indicarlas (ej.: INSERT INTO ConstSistema (columna1, columna2, …) VALUES …), ya "
+                         "que así cada valor va a su columna aunque la tabla cambie.")
+        con_select = next(h for h in verificar_script(TRY.format(cuerpo="  INSERT dbo.P SELECT 2, 'y';"))
+                          if h.regla == "SCRIPT_INSERT_SIN_COLUMNAS")
+        self.assertEqual(con_select.mensaje,
+                         "Se identificó un INSERT a dbo.P sin indicar sus columnas. Se recomienda indicarlas "
+                         "(ej.: INSERT INTO dbo.P (columna1, columna2, …) SELECT …), ya que así cada valor va a su "
+                         "columna aunque la tabla cambie.")
+
     def test_nada_del_nombre_ni_encabezado_y_textos_de_script(self):
         hallazgos = verificar_script(TRY.format(cuerpo="  DECLARE @nSinUso INT;\n  UPDATE dbo.C SET n = 1 WHERE i = 1;"))
         self.assertFalse(any(h.regla.startswith(("PROCEDIMIENTO_", "ENCABEZADO_")) for h in hallazgos))

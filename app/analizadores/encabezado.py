@@ -26,6 +26,7 @@ SSMS (caso de la usuaria, 11 nov.):
     -- 2016-04-29 - KAAY -  Agrega Registro de Usuario a NETLogConciliacion
 """
 
+import datetime
 import re
 from typing import List, NamedTuple, Optional, Tuple
 
@@ -287,3 +288,56 @@ def mensaje_nombre_encabezado_distinto(del_encabezado: str, del_objeto: str, fun
     return _de_la_funcion(f"Se identificó que el encabezado indica el nombre {del_encabezado}, mientras que el procedimiento se crea "
             f"como {del_objeto}. Se recomienda actualizar el nombre indicado en el encabezado para que coincida con el "
             f"procedimiento creado y mantener la documentación alineada con el objeto.", funcion)
+
+
+# --- ALTER en un procedimiento recién creado (usuaria, 30 nov.) -------------------------------------------------
+# Caso real DUN.PA_Proyeccion_Ins_ConsolidadoProyecciones: «FECHA CREACION | 20/11/2026», sin cambios en el
+# historial y con ALTER PROCEDURE. El autor pudo dejar el ALTER de sus pruebas: si el procedimiento aún no existe en
+# producción, el ALTER falla (error 208, probado en SQL Server el 30 nov.).
+DIAS_RECIEN_CREADO = 14  # usuaria, 30 nov.: 30 días era mucho; máximo 14
+_FECHA_DE_CREACION = re.compile(
+    r"\b(?:Fecha\s*(?:de\s*)?creaci[oó]n|Create\s*date|Fecha)\b[^|:\n]*[|:]\s*(?P<fecha>[\d/.\-]{8,10})", re.IGNORECASE)
+_FECHA_EN_LINEA = re.compile(r"\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\b")
+# Líneas del encabezado con fecha que no son un cambio registrado: el ejemplo de ejecución y sus variables.
+_NO_ES_CAMBIO = re.compile(r"\bEXEC(?:UTE)?\b|\bDECLARE\b|@|=", re.IGNORECASE)
+
+
+def _leer_fecha(texto: str) -> Optional[datetime.date]:
+    for patron, orden in ((r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", "amd"), (r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$", "dma"),
+                          (r"^(\d{4})(\d{2})(\d{2})$", "amd")):
+        partes = re.match(patron, texto.strip())
+        if partes:
+            valores = dict(zip(orden, map(int, partes.groups())))
+            try:
+                return datetime.date(valores["a"], valores["m"], valores["d"])
+            except ValueError:
+                return None
+    return None
+
+
+def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datetime.date] = None) -> Optional[Tuple[int, str]]:
+    """
+    (posición, mensaje) si el procedimiento se define con ALTER, su encabezado dice que se creó hace poco (hasta
+    DIAS_RECIEN_CREADO días) y no registra ningún cambio en su historial: podría ser un CREATE. None si no.
+    """
+    procedimiento = _PROCEDIMIENTO.search(limpio)
+    if not procedimiento or not re.match(r"ALTER\b", procedimiento.group(0), re.IGNORECASE):
+        return None
+    zona = texto[:_inicio_del_cuerpo(limpio, procedimiento.end())]
+    encabezado = "\n".join(c.texto for c in _comentarios(zona))
+    creacion = _FECHA_DE_CREACION.search(encabezado)
+    fecha = _leer_fecha(creacion.group("fecha")) if creacion else None
+    hoy = hoy or datetime.date.today()
+    if fecha is None or not 0 <= (hoy - fecha).days <= DIAS_RECIEN_CREADO:
+        return None
+    # Un cambio registrado es otra línea del encabezado con fecha (no la de creación ni el ejemplo de ejecución).
+    linea_creacion = encabezado.count("\n", 0, creacion.start())
+    for numero, linea in enumerate(encabezado.split("\n")):
+        if numero != linea_creacion and _FECHA_EN_LINEA.search(linea) and not _NO_ES_CAMBIO.search(linea):
+            return None
+    escrita = creacion.group("fecha")
+    return procedimiento.start(), (
+        f"Se observa que el procedimiento fue creado recientemente ({escrita}) y no cuenta con historial de cambios, "
+        f"pero se define con ALTER PROCEDURE. Se recomienda validar si corresponde usar CREATE PROCEDURE, ya que, si "
+        f"el procedimiento aún no existe en producción, el ALTER fallará al desplegarse (error 208)."
+    )

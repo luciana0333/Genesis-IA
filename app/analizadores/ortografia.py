@@ -371,12 +371,39 @@ def errores_en_nombre(nombre: str) -> List[Tuple[str, List[str]]]:
             continue
         if es_palabra_valida(palabra) or tilde_correcta(palabra) or _es_inicio_de_palabra(palabra):
             continue
+        # Un plural de una palabra válida no es error (usuaria, 30 nov.: nNumDesembolsos sugería «Desembolso»).
+        if _es_plural_valido(palabra) or _es_valida_sin_enie(palabra):
+            continue
         # Primero, la palabra que sale de intercambiar dos de sus letras (Modena → Moneda): en un nombre es el error
         # de tipeo más común y conserva las mismas letras (usuaria, 25 nov.: cTipoModena sugería «Moderna»).
         sugeridas = _con_dos_letras_cambiadas(palabra) or sugerencias(palabra)
+        # Un nombre de objeto no lleva ñ (carácter especial): nunca se sugiere una corrección con ñ.
+        sugeridas = [s for s in sugeridas if "ñ" not in s.lower()]
         if sugeridas:
             errores.append((palabra, sugeridas))
     return errores
+
+
+def _es_plural_valido(palabra: str) -> bool:
+    """Desembolsos, Créditos, Operaciones: el plural (-s / -es) de una palabra válida."""
+    n = normalizar(palabra)
+    return any(n.endswith(final) and len(n) - len(final) >= 4 and es_palabra_valida(n[:-len(final)])
+               for final in ("s", "es"))
+
+
+def _es_valida_sin_enie(palabra: str) -> bool:
+    """
+    Pequena, Anio, Contrasena: una palabra válida escrita con «n» en lugar de «ñ». En un nombre de objeto la ñ es un
+    carácter especial y se evita, así que no es un error (usuaria, 30 nov.: nSaldoPequena sugería «Pequeña»).
+    """
+    n = normalizar(palabra)
+    posiciones = [i for i, letra in enumerate(n) if letra == "n"]
+    for i in posiciones:
+        variante = n[:i] + "ñ" + n[i + 1:]
+        if es_palabra_valida(variante) or _es_plural_valido(variante):
+            return True
+    # «nio» → «ño» (Anio → Año).
+    return "nio" in n and es_palabra_valida(n.replace("nio", "ño", 1))
 
 
 def _con_dos_letras_cambiadas(palabra: str) -> List[str]:

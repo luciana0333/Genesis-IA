@@ -22,6 +22,15 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    "ALTER_EN_PROCEDIMIENTO_NUEVO": ReglaDiccionario(
+        codigo="ALTER_EN_PROCEDIMIENTO_NUEVO",
+        nombre="Posible CREATE en lugar de ALTER",
+        severidad="bajo",
+        descripcion="Procedimiento con ALTER cuyo encabezado indica que se creó hace poco (hasta 14 días) y no "
+                    "registra cambios en su historial: podría ser un CREATE (usuaria, 30 nov.).",
+        alcance="procedimiento",
+        activo=True,
+    ),
     "CREATE_OR_ALTER": ReglaDiccionario(
         codigo="CREATE_OR_ALTER",
         nombre="Uso de CREATE OR ALTER",
@@ -405,8 +414,8 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     "SCRIPT_INSERT_SIN_COLUMNAS": ReglaDiccionario(
         codigo="SCRIPT_INSERT_SIN_COLUMNAS",
         nombre="INSERT sin lista de columnas",
-        severidad="alto",
-        descripcion="El INSERT a una tabla física indica sus columnas: si la tabla cambia, sin ellas falla o guarda en columnas equivocadas.",
+        severidad="bajo",
+        descripcion="Se recomienda que el INSERT a una tabla física indique sus columnas, para que cada valor vaya a su columna aunque la tabla cambie.",
         alcance="script",
         activo=True,
     ),

@@ -493,6 +493,8 @@ def _nodos_de(relop: ET.Element, padre: str, costo_total: float, nodos: List[Dic
         "costoPct": costo_pct,
         "_propio": propio,
         "filasEstimadas": (_numero(relop, "EstimateRows") or 0) * ejecuciones_estimadas,
+        # Tamaño de la tabla según SQL Server (filas en sus estadísticas): decide la recomendación del Table Scan.
+        "filasTabla": _numero(relop, "TableCardinality"),
         **contadores,
         "advertencias": advertencias,
         "predicados": _predicados(relop),

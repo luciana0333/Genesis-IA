@@ -68,3 +68,28 @@ class PalabrasFormadasPorReglaTest(unittest.TestCase):
         for escrita, esperada in casos.items():
             with self.subTest(escrita=escrita):
                 self.assertEqual(sugerencias(escrita), [esperada])
+
+
+class NombresConPluralOSinEnieTest(unittest.TestCase):
+    """Falsos positivos de la prueba real de la usuaria (30 nov., 215PSN2026_CREATE_TABLES)."""
+
+    def test_el_plural_de_una_palabra_valida_no_es_error(self):
+        from app.analizadores.ortografia import errores_en_nombre
+        for nombre in ("nNumDesembolsos", "nNumCreditos", "nTotalOperaciones"):
+            with self.subTest(nombre=nombre):
+                self.assertEqual(errores_en_nombre(nombre), [])
+
+    def test_la_n_en_lugar_de_la_enie_no_es_error(self):
+        # En un nombre de objeto la ñ es un carácter especial: se escribe con n y no se marca.
+        from app.analizadores.ortografia import errores_en_nombre
+        for nombre in ("nSaldoPequena", "nAnio", "cContrasena", "nSaldoPequenas"):
+            with self.subTest(nombre=nombre):
+                self.assertEqual(errores_en_nombre(nombre), [])
+
+    def test_los_errores_reales_se_siguen_marcando(self):
+        from app.analizadores.ortografia import errores_en_nombre
+        casos = {"nDiscapDispocisionCorporal": "Disposicion", "dFechaResgistro": "Registro",
+                 "cTipoModena": "Moneda", "cCorreoDestinario": "Destinatario"}
+        for nombre, esperada in casos.items():
+            with self.subTest(nombre=nombre):
+                self.assertEqual(errores_en_nombre(nombre)[0][1][0], esperada)

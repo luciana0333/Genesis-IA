@@ -204,15 +204,17 @@ class PuntoYComaThrowTest(unittest.TestCase):
         self.assertEqual(hallazgos, [(
             7, "THROW_TOMADO_COMO_TRANSACCION",
             "Se identificó un THROW después de un ROLLBACK TRANSACTION sin «;», por lo que SQL Server lo "
-            "toma como el nombre de la transacción y el error nunca se relanza. Agregar «;» al final del ROLLBACK "
-            "TRANSACTION, ya que sin él falla al ejecutarse (error 6401) y el error original se pierde.")])
+            "toma como el nombre de la transacción. Se recomienda agregar «;» al final del ROLLBACK TRANSACTION, ya "
+            "que, si ocurre un error, este no se relanza: se pierde o se reemplaza por el error 6401 y la transacción "
+            "puede quedar abierta.")])
+        # Medio (usuaria, 30 nov.): el procedimiento se crea y se ejecuta; el problema aparece solo si algo falla.
         self.assertEqual(validar_estructura(_CATCH + "  ROLLBACK TRANSACTION\n THROW\nEND CATCH")[0].severidad.value,
-                         "critico")
+                         "medio")
 
     def test_commit_seguido_de_throw_continua_sin_error(self):
         mensaje = [m for _, r, m in self._hallazgos("BEGIN TRY\n SELECT 1;\nEND TRY\nBEGIN CATCH\n COMMIT TRANSACTION\n"
                                                      " THROW\nEND CATCH") if r == "THROW_TOMADO_COMO_TRANSACCION"][0]
-        self.assertTrue(mensaje.endswith("ya que sin él el error original se pierde y el código continúa como si no "
+        self.assertTrue(mensaje.endswith("ya que, si ocurre un error, este se pierde y el código continúa como si no "
                                          "hubiera fallado."))
 
     def test_with_tiene_su_propia_regla_y_error_319(self):

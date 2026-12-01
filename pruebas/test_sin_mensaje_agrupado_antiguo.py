@@ -138,6 +138,8 @@ class SinMensajeAgrupadoAntiguoTest(unittest.TestCase):
             "FUNCION_NOMBRE_ENCABEZADO_DISTINTO",
             # Scripts (29 nov.): los revisa verificar_script; se prueban en test_scripts.py.
             "SCRIPT_TRANSACCION_SIN_ROLLBACK", "SCRIPT_SIN_TRANSACCION", "SCRIPT_TABLA_SIN_ESQUEMA", "SCRIPT_INSERT_SIN_COLUMNAS",
+            # 30 nov.: depende de la fecha de hoy; se prueba en test_alter_procedimiento_nuevo.py.
+            "ALTER_EN_PROCEDIMIENTO_NUEVO",
         }
         raiz = Path(__file__).resolve().parent.parent / "app" / "reglas"
         fragmentos = _fragmentos()

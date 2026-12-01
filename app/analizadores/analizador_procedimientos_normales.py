@@ -22,7 +22,8 @@ from app.analizadores.create_or_alter import create_or_alter
 from app.analizadores.dependencia_bi import dependencia_bi
 from app.analizadores.numero_comparado_con_texto import numero_comparado_con_texto
 from app.analizadores.encabezado import (
-    encabezado_observado, mensaje_nombre_encabezado_distinto, nombre_del_encabezado_distinto,
+    alter_de_un_procedimiento_nuevo, encabezado_observado, mensaje_nombre_encabezado_distinto,
+    nombre_del_encabezado_distinto,
 )
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
 from app.analizadores.agrupar_casos import Plantilla, accion_del_primero, agrupar_casos
@@ -1704,9 +1705,43 @@ def _duracion_en_palabras(valor: str) -> str:
     return trozos[0] if len(trozos) == 1 else f"{', '.join(trozos[:-1])} y {trozos[-1]}"
 
 
+def _argumentos_de_primer_nivel(contenido: str) -> List[str]:
+    """«'msg', 0, 1, @cMes» → ['msg', '0', '1', '@cMes']: separa por comas fuera de paréntesis y de cadenas."""
+    partes, profundidad, en_cadena, inicio = [], 0, False, 0
+    for indice, caracter in enumerate(contenido):
+        if caracter == "'":
+            en_cadena = not en_cadena
+        elif en_cadena:
+            continue
+        elif caracter == "(":
+            profundidad += 1
+        elif caracter == ")":
+            profundidad -= 1
+        elif caracter == "," and profundidad == 0:
+            partes.append(contenido[inicio:indice].strip())
+            inicio = indice + 1
+    partes.append(contenido[inicio:].strip())
+    return partes
+
+
+def _raiserror_informativo(limpio: str, despues: int) -> bool:
+    """
+    RAISERROR con severidad de 0 a 10: es un mensaje de avance, no un error (RAISERROR('OK %s', 0, 1, @cMes) WITH
+    NOWAIT muestra el avance al momento). THROW no sirve para eso: siempre es un error y detiene la ejecución
+    (usuaria, 30 nov., 215PSN2026_INSERT_HIST).
+    """
+    apertura = re.match(r"\s*\(", limpio[despues:])
+    if not apertura:
+        return False
+    argumentos = _argumentos_de_primer_nivel(_contenido_entre_parentesis(limpio, despues + apertura.end() - 1))
+    return len(argumentos) >= 2 and argumentos[1].isdigit() and int(argumentos[1]) <= 10
+
+
 def _validar_raiserror(texto: str, limpio: str) -> List[Hallazgo]:
     hallazgos = []
     for match in re.finditer(r"\bRAISERROR\b", limpio, re.IGNORECASE):
+        if _raiserror_informativo(limpio, match.end()):
+            continue
         hallazgos.append(_hallazgo(
             texto, match.start(), "RAISERROR_USAR_THROW",
             # Texto de la usuaria.
@@ -1981,6 +2016,15 @@ def _validar_encabezado(texto: str, limpio: str) -> List[Hallazgo]:
     return [_hallazgo(texto, posicion, "ENCABEZADO_PROCEDIMIENTO", mensaje)]
 
 
+def _validar_alter_de_procedimiento_nuevo(texto: str, limpio: str) -> List[Hallazgo]:
+    """ALTER en un procedimiento recién creado y sin cambios en su historial: podría ser un CREATE (usuaria, 30 nov.)."""
+    observado = alter_de_un_procedimiento_nuevo(texto, limpio)
+    if not observado:
+        return []
+    posicion, mensaje = observado
+    return [_hallazgo(texto, posicion, "ALTER_EN_PROCEDIMIENTO_NUEVO", mensaje)]
+
+
 def _validar_nombre_del_encabezado(texto: str, limpio: str) -> List[Hallazgo]:
     """El nombre que indica el encabezado es el del procedimiento que se crea (usuaria, 19 nov.)."""
     distinto = nombre_del_encabezado_distinto(texto, limpio)
@@ -2217,6 +2261,7 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -
     hallazgos.extend(_validar_replace_anidado(texto_sql, con_textos, limpio))
     hallazgos.extend(_validar_esquema_entre_bases(texto_sql, limpio))
     hallazgos.extend(_validar_encabezado(texto_sql, limpio))
+    hallazgos.extend(_validar_alter_de_procedimiento_nuevo(texto_sql, limpio))
     hallazgos.extend(_validar_nombre_del_encabezado(texto_sql, limpio))
     hallazgos.extend(_validar_create_or_alter(texto_sql, limpio))
     hallazgos.extend(_validar_dependencia_bi(texto_sql, limpio))

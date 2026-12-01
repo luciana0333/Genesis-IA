@@ -68,6 +68,18 @@ _ACCION_PK = (
     "Evaluar agregar una PK CLUSTERED {donde}, ya que, según nuestras buenas prácticas, toda tabla debe contar con "
     "una. Esto permite identificar los registros de forma única y facilita su búsqueda mediante índices."
 )
+# Desde 1,000,000 filas ya no se recomienda crear la PK, solo optimizar la consulta (usuaria, 30 nov.): en una tabla
+# tan grande, crearla impactaría en la base.
+TABLA_GRANDE = 1_000_000
+_ACCION_OPTIMIZAR = (
+    "Optimizar la consulta para que aproveche los índices existentes y pueda hacer un Seek, ya que por su tamaño "
+    "(desde 1,000,000 filas) crear la PK CLUSTERED impactaría en la base."
+)
+_ACCION_MIXTA = (
+    "Optimizar la consulta en {grandes} para que aproveche los índices existentes y pueda hacer un Seek, ya que por "
+    "su tamaño (desde 1,000,000 filas) crear la PK CLUSTERED impactaría en la base. En las demás tablas, evaluar "
+    "agregar una PK CLUSTERED, ya que, según nuestras buenas prácticas, toda tabla debe contar con una."
+)
 
 
 # Lectura completa de tabla (usuaria, 25 nov.): el Scan devuelve casi todo lo que lee (90 % o más), pero el
@@ -166,22 +178,55 @@ def _table_scan(sentencias: List[Dict]) -> List[Hallazgo]:
             texto += f": se leen {_cifra(leidas)} filas y se devuelven {_cifra(devueltas)}"
         return texto
 
-    # Un Table Scan ocurre en tablas sin índice clúster (heap): la recomendación es su PK CLUSTERED.
+    # Detalle por tabla para la ficha (opción K de la usuaria, 30 nov.): tamaño, recomendación y su imagen.
+    tablas = [_detalle_tabla(tabla, consulta, nodos) for tabla, (consulta, nodos, _) in por_tabla.items()]
+    tablas.sort(key=lambda t: -(t["filasTabla"] or 0))
+    grandes = [t["tabla"] for t in tablas if t["grande"]]
+
+    # Un Table Scan ocurre en tablas sin índice clúster (heap): la recomendación es su PK CLUSTERED, salvo en las
+    # tablas desde 1,000,000 filas, donde crearla impactaría en la base: ahí solo se optimiza la consulta.
     if len(por_tabla) == 1:
         # Una sola tabla (una o varias veces): «Se ha identificado un…» o «Se identificaron N… sobre la tabla…».
         inicio = ("Se ha identificado un Table Scan" if len(mostrados) == 1
                   else f"Se identificaron {len(mostrados)} Table Scan")
-        mensaje = (
-            f"{inicio} dentro del procedimiento sobre {describir(next(iter(por_tabla)), con_veces=False)}. "
-            f"{_ACCION_PK.format(donde='en la tabla')}"
-        )
+        encontrado = f"{inicio} dentro del procedimiento sobre {describir(next(iter(por_tabla)), con_veces=False)}."
+        accion = _ACCION_OPTIMIZAR if grandes else _ACCION_PK.format(donde="en la tabla")
     else:
         detalle = "; ".join(d[:1].upper() + d[1:] for d in (describir(tabla) for tabla in por_tabla))
-        mensaje = (
-            f"Se identificaron {len(mostrados)} Table Scan dentro del procedimiento: "
-            f"{detalle}. {_ACCION_PK.format(donde='en cada tabla con Table Scan')}"
-        )
-    return [_hallazgo("TABLE_SCAN_DETECTADO", Severidad.ALTO, mensaje, mostrados)]
+        encontrado = f"Se identificaron {len(mostrados)} Table Scan dentro del procedimiento: {detalle}."
+        if not grandes:
+            accion = _ACCION_PK.format(donde="en cada tabla con Table Scan")
+        elif len(grandes) == len(por_tabla):
+            accion = _ACCION_OPTIMIZAR
+        else:
+            accion = _ACCION_MIXTA.format(grandes=_enumerar(grandes))
+    hallazgo = _hallazgo("TABLE_SCAN_DETECTADO", Severidad.ALTO, f"{encontrado} {accion}", mostrados)
+    hallazgo.tablas = tablas
+    return [hallazgo]
+
+
+def _enumerar(nombres: List[str]) -> str:
+    return nombres[0] if len(nombres) == 1 else f"{', '.join(nombres[:-1])} y {nombres[-1]}"
+
+
+def _detalle_tabla(tabla: str, consulta: int, nodos: List[Dict]) -> Dict:
+    """
+    Una fila de la ficha del Table Scan. El tamaño es el de la tabla según SQL Server (TableCardinality); si el
+    plan no lo trae, las filas que se leyeron (en un Table Scan se recorre la tabla completa).
+    """
+    tamanos = [n["filasTabla"] for n in nodos if n.get("filasTabla") is not None]
+    leidas = [n["filasLeidas"] for n in nodos if n.get("filasLeidas") is not None]
+    devueltas = [n["filasReales"] for n in nodos if n.get("filasReales") is not None]
+    tamano = max(tamanos) if tamanos else (max(leidas) if leidas else None)
+    return {
+        "tabla": tabla,
+        "consulta": consulta,
+        "filasTabla": tamano,
+        "filasLeidas": sum(leidas) if len(leidas) == len(nodos) else None,
+        "filasDevueltas": sum(devueltas) if len(devueltas) == len(nodos) else None,
+        "grande": tamano is not None and tamano >= TABLA_GRANDE,
+        "nodos": [{"consulta": consulta, "nodo": n["id"]} for n in nodos],
+    }
 
 
 # --- Spill a TempDB ---------------------------------------------------------
