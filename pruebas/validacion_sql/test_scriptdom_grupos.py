@@ -197,7 +197,8 @@ class GruposTest(unittest.TestCase):
                 ("NOT_IN_SUBCONSULTA", "Se identificaron 2 NOT IN que excluyen registros mediante una subconsulta: a y "
                                        "c. Se recomienda evaluar reemplazarlos por NOT EXISTS"),
             "CREATE PROCEDURE dbo.PA_X @pnA INT, @pnB INT AS\nBEGIN\n SELECT 1\nEND":
-                ("PARAMETRO_SIN_USO", "Se identificaron 2 parámetros que no se usan: @pnA y @pnB. Se recomienda retirarlos"),
+                ("PARAMETRO_SIN_USO", "Se identificaron 2 parámetros que no presentan uso dentro del procedimiento: @pnA "
+                                      "y @pnB. Se recomienda validar si estos parámetros son necesarios"),
         }
         for sql, (regla, inicio) in casos.items():
             with self.subTest(regla=regla):

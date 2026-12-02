@@ -342,3 +342,29 @@ describe('PanelHallazgos · tablas sin NOLOCK en cajitas', () => {
     expect(container.querySelector('.lista-cajitas')).toBeNull();
   });
 });
+
+describe('PanelHallazgos · NOLOCK sin WITH (usuaria, 1 dic.)', () => {
+  const QUE_HACER = 'Se recomienda utilizar WITH (NOLOCK) en lugar de (NOLOCK), ya que esta última sintaxis está obsoleta y podría dejar de ser compatible en futuras versiones de SQL Server.';
+  const SIN_WITH = (tablas) => ({
+    regla: 'PISTA_SIN_WITH',
+    severidad: 'bajo',
+    linea: 1,
+    mensaje: `Se identificaron ${tablas.length} tablas que utilizan (NOLOCK) sin la palabra clave WITH: ${
+      tablas.length > 3 ? tablas.join('; ') : `${tablas.slice(0, -1).join(', ')} y ${tablas.at(-1)}`}. ${QUE_HACER}`,
+  });
+
+  it('más de 3 tablas: una cajita por tabla, con su título', () => {
+    const { container } = render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS}
+      hallazgos={[SIN_WITH(['Mov', 'MovCap', 'Producto', 'Captaciones'])]} />);
+    expect(screen.getByText('Uso de NOLOCK sin WITH')).toBeInTheDocument();
+    const cajitas = [...container.querySelectorAll('.lista-cajitas code')].map((c) => c.textContent);
+    expect(cajitas).toEqual(['Mov', 'MovCap', 'Producto', 'Captaciones']);
+  });
+
+  it('hasta 3 tablas: en el texto, sin cajitas', () => {
+    const { container } = render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS}
+      hallazgos={[SIN_WITH(['NETConciliaciones', 'NETLogTrx', 'Captaciones'])]} />);
+    expect(container.querySelector('.lista-cajitas')).toBeNull();
+    expect(container.textContent).toContain('NETConciliaciones, NETLogTrx y Captaciones');
+  });
+});

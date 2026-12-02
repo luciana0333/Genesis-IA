@@ -285,23 +285,25 @@ class TestAnalizadorProcedimientosNormales(unittest.TestCase):
         )
 
     def test_consulta_sin_nolock_varias_tablas_en_una_observacion(self):
-        sql = ("SELECT p.cCtaCod FROM dbo.Producto p\nJOIN dbo.ColocProductos c ON c.nId = p.nId\n"
-               "JOIN dbo.ConsSistema s ON s.nConsSisCod = p.nTipo\nJOIN dbo.Constantes k ON k.nId = p.nId\n"
-               "SELECT 1 FROM dbo.Producto WHERE nId = 2;")
+        # 1 dic. (usuaria): dbo.Producto ya no es «de consulta» (es la tabla de cuentas con saldo): se evalúa.
+        sql = ("SELECT k.nId FROM dbo.Constante k\nJOIN dbo.ConstSistema c ON c.nId = k.nId\n"
+               "JOIN dbo.ConsSistema s ON s.nConsSisCod = k.nTipo\nJOIN dbo.Constantes t ON t.nId = k.nId\n"
+               "SELECT 1 FROM dbo.Constante WHERE nId = 2;")
         hallazgos = [h for h in verificar_procedimiento_normal(sql) if h.regla == "CONSULTA_SIN_NOLOCK"]
         self.assertEqual(len(hallazgos), 1)
         self.assertEqual(hallazgos[0].lineas, [1, 2, 3, 4, 5])
         self.assertTrue(hallazgos[0].mensaje.startswith(
             # Desde 3 tablas: «las siguientes tablas…: A; B; C.» (la pantalla las muestra en cajitas).
             "Se identificaron consultas de lectura sobre las siguientes tablas físicas sin utilizar WITH (NOLOCK): "
-            "dbo.Producto; dbo.ColocProductos; dbo.ConsSistema; dbo.Constantes. Se recomienda agregar WITH (NOLOCK) a "
-            "cada tabla física (ej.: FROM dbo.Producto WITH (NOLOCK))"))
+            "dbo.Constante; dbo.ConstSistema; dbo.ConsSistema; dbo.Constantes. Se recomienda agregar WITH (NOLOCK) a "
+            "cada tabla física (ej.: FROM dbo.Constante WITH (NOLOCK))"))
         # Con 2 tablas sigue la frase de siempre; la misma tabla con corchetes cuenta una sola vez.
         dos = [h for h in verificar_procedimiento_normal(
-            "SELECT 1 FROM dbo.Producto p\nJOIN [dbo].[Producto] q ON 1 = 1\nJOIN dbo.Constantes k ON 1 = 1")
+            "SELECT 1 FROM dbo.Constante p\nJOIN [dbo].[Constante] q ON 1 = 1\nJOIN dbo.ConstSistema k ON 1 = 1")
             if h.regla == "CONSULTA_SIN_NOLOCK"][0]
         self.assertTrue(dos.mensaje.startswith(
-            "Se identificaron consultas de lectura sobre las tablas físicas dbo.Producto y dbo.Constantes sin utilizar"))
+            "Se identificaron consultas de lectura sobre las tablas físicas dbo.Constante y dbo.ConstSistema sin "
+            "utilizar"))
         self.assertNotIn("NOLOCK_POR_EVALUAR", {h.regla for h in verificar_procedimiento_normal(sql)})
 
     def test_constsistema_tambien_debe_llevar_nolock(self):
@@ -328,8 +330,9 @@ class TestAnalizadorProcedimientosNormales(unittest.TestCase):
 
     def test_sin_punto_y_coma_un_update_de_arriba_no_tapa_la_lectura(self):
         # Antes, sin «;», el UPDATE de arriba se tomaba como parte de la consulta y no se recomendaba nada.
-        sql = ("UPDATE p\nSET p.nEstado = 1\nFROM dbo.Producto p\nWHERE p.nId = 1\n\n"
-               "SELECT p.cCtaCod\nFROM dbo.Producto p\nWHERE p.nEstado = 1\n")
+        # La lectura de abajo es de otra tabla: si fuera la misma que se actualiza, ya no se sugiere NOLOCK (1 dic.).
+        sql = ("UPDATE p\nSET p.nEstado = 1\nFROM dbo.CuentaMov p\nWHERE p.nId = 1\n\n"
+               "SELECT p.cCtaCod\nFROM dbo.Constante p\nWHERE p.nEstado = 1\n")
         hallazgos = [h for h in verificar_procedimiento_normal(sql) if h.regla == "CONSULTA_SIN_NOLOCK"]
         self.assertEqual(len(hallazgos), 1)
         self.assertEqual(hallazgos[0].linea, 7)

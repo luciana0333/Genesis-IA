@@ -285,8 +285,9 @@ def _not_in(h: Dict) -> Partes:
 
 def _top(h: Dict) -> Partes:
     return (f"Se identificó un {h['top']} sin ORDER BY.",
-            "Se recomienda agregar un ORDER BY, ya que sin él SQL Server puede devolver una fila distinta en cada "
-            "ejecución.")
+            "Se recomienda validar si la consulta puede devolver más de una fila y, de ser así, agregar un ORDER BY "
+            "para garantizar qué fila se obtiene, ya que SQL Server no asegura un orden específico si no se indica "
+            "explícitamente.")
 
 
 def _between(h: Dict) -> Partes:
@@ -335,6 +336,48 @@ def _rollback(h: Dict) -> Partes:
     return ("Se identificó un ROLLBACK en el CATCH sin validar que haya una transacción abierta.",
             "Usar IF @@TRANCOUNT > 0 ROLLBACK, ya que si el error ocurrió antes del BEGIN TRAN el ROLLBACK falla "
             "(error 3903) y oculta el error original.")
+
+
+def _trancount_mayor_a_1(h: Dict) -> Partes:
+    """Probado en su SQLEXPRESS (1 dic., PA_INSERCTSSUELDOS): sin ROLLBACK la transacción queda abierta, el error real
+    se pierde (quien llama recibe el 266) y la variable de retorno queda en NULL."""
+    return (f"Se identificó que el CATCH valida IF {h['condicion']} antes del ROLLBACK, pero el procedimiento abre "
+            f"una sola transacción, por lo que la condición nunca se cumple.",
+            "Se recomienda usar IF @@TRANCOUNT > 0, ya que, si ocurre un error, no se hace el ROLLBACK: la transacción "
+            "queda abierta, los cambios sin deshacer y el error real se pierde (quien llama recibe el error 266).")
+
+
+def _que_hacer_pista_sin_with(pistas: List[str]) -> str:
+    """Texto de la usuaria (1 dic.). Casi siempre es NOLOCK; si hay otra pista (ROWLOCK…) se nombra la que corresponde."""
+    pista = pistas[0] if len(pistas) == 1 else "NOLOCK"
+    return (f"Se recomienda utilizar WITH ({pista}) en lugar de ({pista}), ya que esta última sintaxis está obsoleta y "
+            f"podría dejar de ser compatible en futuras versiones de SQL Server.")
+
+
+def mensaje_pista_sin_with(hechos: List[Dict]) -> str:
+    """
+    «Uso de NOLOCK sin WITH» (texto de la usuaria, 1 dic.). Hasta 3 tablas, en el párrafo («A, B y C»); desde 4, una
+    tabla por cajita en la pantalla («A; B; C; D», CAJITAS_DESDE de PanelHallazgos).
+    """
+    tablas = list(dict.fromkeys(h["tabla"] for h in hechos))
+    pistas = list(dict.fromkeys(h["pista"] for h in hechos))
+    if len(pistas) == 1:
+        lista = tablas
+        uso = f"({pistas[0]})"
+    else:  # pistas distintas: cada tabla con la suya
+        lista = list(dict.fromkeys(f"{h['tabla']} ({h['pista']})" for h in hechos))
+        uso = "una pista"
+    que_hacer = _que_hacer_pista_sin_with(pistas)
+    if len(lista) == 1:
+        return f"Se identificó una tabla que utiliza {uso} sin la palabra clave WITH: {lista[0]}. {que_hacer}"
+    enumerado = "; ".join(lista) if len(lista) > 3 else (", ".join(lista[:-1]) + " y " + lista[-1])
+    return (f"Se identificaron {len(lista)} tablas que utilizan {uso} sin la palabra clave WITH: {enumerado}. "
+            f"{que_hacer}")
+
+
+def _pista_sin_with(h: Dict) -> Partes:
+    return (f"Se identificó una tabla que utiliza ({h['pista']}) sin la palabra clave WITH: {h['tabla']}.",
+            _que_hacer_pista_sin_with([h["pista"]]))
 
 
 def _transaccion_sin_try(h: Dict) -> Partes:
@@ -746,8 +789,10 @@ def partes_bloque(hechos: List[Dict]) -> Partes:
 
 
 def _parametro_sin_uso(h: Dict) -> Partes:
-    return (f"Se identificó que el parámetro {h['variable']} no se usa.",
-            "Se recomienda retirarlo o revisar si falta usarlo, ya que confunde a quien llama al procedimiento.")
+    # Texto de la usuaria (1 dic.): validar, no «retirar» de frente; la aplicación u otro PA puede enviarlo (EXEC).
+    return (f"Se identificó un parámetro que no presenta uso dentro del procedimiento: {h['variable']}.",
+            "Se recomienda validar si este parámetro es necesario, considerando que podría ser utilizado en las "
+            "llamadas externas al procedimiento (EXEC), aunque no presente uso dentro de su lógica.")
 
 
 def _case_sin_else(h: Dict) -> Partes:
@@ -790,6 +835,8 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "ROWCOUNT_DESPUES_DE_OTRA": (Severidad.ALTO, _rowcount),
     "PARAMETRO_OUTPUT_SIN_VALOR": (Severidad.ALTO, _output_sin_valor),
     "ROLLBACK_SIN_VALIDAR": (Severidad.ALTO, _rollback),
+    "ROLLBACK_CON_TRANCOUNT_MAYOR_A_1": (Severidad.ALTO, _trancount_mayor_a_1),
+    "PISTA_SIN_WITH": (Severidad.BAJO, _pista_sin_with),
     "TRANSACCION_SIN_TRY": (Severidad.ALTO, _transaccion_sin_try),
     "SQL_DINAMICO_CONCATENA_PARAMETRO": (Severidad.ALTO, _inyeccion),
     "XP_CMDSHELL": (Severidad.ALTO, _xp_cmdshell),
@@ -915,7 +962,7 @@ def mensaje_agrupado(hechos: List[Dict]) -> Optional[str]:
 _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     "VARIABLE_NO_DECLARADA": ("variables que se usan sin estar declaradas (o antes de su DECLARE)",
                               lambda h: h["variable"], None),
-    "PARAMETRO_SIN_USO": ("parámetros que no se usan", lambda h: h["variable"], None),
+    "PARAMETRO_SIN_USO": ("parámetros que no presentan uso dentro del procedimiento", lambda h: h["variable"], None),
     "PARAMETRO_OUTPUT_SIN_VALOR": ("parámetros OUTPUT que nunca reciben un valor", lambda h: h["variable"], None),
     # «usos de»: el número cuenta cada llamada, no las funciones distintas (22 nov.).
     "FUNCION_ESCALAR_POR_FILA": ("usos de funciones escalares dentro de una consulta", lambda h: h["funcion"], None),
@@ -984,6 +1031,9 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
                                  lambda h: f"{h['operacion']} ({h['primera']} y {h['segunda']})", None),
     "CTE_COLUMNAS_DISTINTAS": ("CTE que indican una cantidad de columnas distinta a la que devuelve su consulta",
                                lambda h: f"{h['cte']} ({h['columnas']} y {h['consulta']})", None),
+    "ROLLBACK_CON_TRANCOUNT_MAYOR_A_1": ("CATCH que validan la transacción con una condición que nunca se cumple, ya "
+                                         "que el procedimiento abre una sola transacción",
+                                         lambda h: f"IF {h['condicion']}", None),
     "TEXTO_MAS_LARGO_QUE_VARIABLE": ("textos más largos que la variable que los recibe",
                                      lambda h: f"'{h['texto']}' en {h['variable']} (queda '{h['queda']}')", None),
 }
@@ -1017,8 +1067,9 @@ def _donde_falta(h: Dict) -> str:
 _QUE_HACER_EN_PLURAL = {
     "VARIABLE_NO_DECLARADA": "Declararlas con DECLARE antes de usarlas, ya que SQL Server no ejecutará el código "
                              "(error 137).",
-    "PARAMETRO_SIN_USO": "Se recomienda retirarlos o revisar si falta usarlos, ya que confunden a quien llama al "
-                         "procedimiento.",
+    "PARAMETRO_SIN_USO": "Se recomienda validar si estos parámetros son necesarios, considerando que podrían ser "
+                         "utilizados en las llamadas externas al procedimiento (EXEC), aunque no presenten uso dentro "
+                         "de su lógica.",
     "PARAMETRO_OUTPUT_SIN_VALOR": "Asignarles el valor que deben devolver, ya que el procedimiento siempre los "
                                   "devolverá en NULL.",
     "FUNCION_ESCALAR_POR_FILA": "Se recomienda evaluar reemplazarlas por un JOIN o un APPLY, ya que una función "

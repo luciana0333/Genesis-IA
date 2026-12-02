@@ -9,8 +9,13 @@ from app.analizadores.varchar_max_html import (arma_html, convierte_xml_json_htm
 from app.analizadores.collate_temporales import MENSAJE_COLLATE_DATABASE_DEFAULT, collate_agrupado
 from app.analizadores.caracteres_danados import caracteres_danados
 from app.analizadores.variables_sin_uso import (
-    mensaje_variables_de_tabla_llenadas, mensaje_variables_de_tabla_sin_uso, variables_de_tabla_llenadas,
-    variables_de_tabla_sin_uso,
+    mensaje_variables_de_tabla_llenadas, mensaje_variables_de_tabla_sin_uso,
+    variables_de_tabla_llenadas, variables_de_tabla_sin_uso,
+)
+# Casos válidos compartidos con Reportes (una sola copia; usuaria, 1 dic.).
+from app.analizadores.excepciones_compartidas import (
+    raiserror_informativo as _raiserror_informativo, tablas_para_descartar as _tablas_para_descartar,
+    va_a_columna_json as _va_a_columna_json,
 )
 from app.analizadores.temporal_sin_uso import temporal_sin_uso_agrupado
 from app.analizadores.temporales_sin_crear import (
@@ -313,7 +318,9 @@ def _tiene_nolock_despues(texto: str, posicion: int) -> bool:
 
 # Palabras del nombre que indican una tabla de constantes o de productos.
 _PALABRAS_CONSTANTES = {"constante", "constantes"}
-_PALABRAS_PRODUCTOS = {"producto", "productos"}
+# dbo.Producto en la Caja es la tabla de cuentas con su saldo (nSaldo), no un catálogo: se recomienda «evaluar» el
+# NOLOCK como en Captaciones, no «agregarlo» (usuaria, 1 dic.; Pa_CapGetDatosCuentaCTS quitó el NOLOCK a propósito).
+_PALABRAS_PRODUCTOS: set = set()
 
 
 def _modificaciones(limpio: str) -> List[tuple]:
@@ -351,6 +358,33 @@ def _palabras_del_nombre(nombre: str) -> List[str]:
     """Palabras de un nombre de tabla: separa por _ y por mayúsculas (CuentaMov → cuenta, mov)."""
     tabla = nombre.split(".")[-1].strip("[]")
     return [p.lower() for parte in tabla.split("_") for p in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", parte)]
+
+
+def _tablas_que_actualiza(limpio: str) -> set:
+    """
+    Tablas físicas que el procedimiento ACTUALIZA o BORRA (UPDATE, DELETE, MERGE), por su nombre simple y con el alias
+    resuelto en su propia sentencia (UPDATE A … FROM dbo.CuentaSueldo A). Leerlas con NOLOCK puede traer un saldo,
+    estado o correlativo sin confirmar y grabarlo: probado en su SQLEXPRESS (usuaria, 1 dic.: con NOLOCK se leyó un
+    saldo de 6,000 que nunca existió; el depósito hizo ROLLBACK y el saldo real era 1,000). Un INSERT no cuenta: leer
+    las filas pasadas de una tabla de registro (Mov, MovCap) con NOLOCK no cambia ningún saldo. Solo Procedimientos:
+    los reportes solo leen y llevan NOLOCK en toda tabla física (usuaria, 1 dic.).
+    """
+    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+
+    def simple(nombre: str) -> str:
+        return re.split(r"\s*\.\s*", _limpiar_nombre(nombre))[-1].strip("[]\"").lower()
+
+    actualizadas = set()
+    for inicio, fin, objetivo in _modificaciones(limpio):
+        real = simple(objetivo)
+        for origen in re.finditer(rf"\b(?:FROM|JOIN)\s+({referencia})\s+(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?"
+                                  rf"([A-Za-z_]\w*)", limpio[inicio:fin], re.IGNORECASE):
+            if origen.group(2).lower() == simple(objetivo):
+                real = simple(origen.group(1))
+        actualizadas.add(real)
+    for fusion in re.finditer(rf"(?<![\w@#$])MERGE(?:\s+INTO)?\s+({referencia})", limpio, re.IGNORECASE):
+        actualizadas.add(simple(fusion.group(1)))
+    return {tabla for tabla in actualizadas if not tabla.startswith(("#", "@"))}
 
 
 def _es_tabla_de_consulta(palabras: set) -> bool:
@@ -438,6 +472,7 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
     por_evaluar: List[Tuple[int, str]] = []  # (posición, tabla) de las demás tablas sin NOLOCK
     referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
     modificaciones = _modificaciones(limpio)
+    actualizadas = _tablas_que_actualiza(limpio)
     ctes = _nombres_de_cte(limpio)
     # Sin @, # ni $ delante: @From o @Join son variables, no la palabra FROM o JOIN (usuaria, 17 nov.: en
     # «SELECT @From AS cFrom» se leía la tabla física «AS»).
@@ -457,6 +492,9 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
         alias = re.match(rf"\s+(?:AS\s+)?([A-Za-z_][\w$#]*)", limpio[match.end():])
         nombres = {tabla.lower(), (alias.group(1).lower() if alias else "")}
         if any(inicio <= match.start() < fin and objetivo in nombres for inicio, fin, objetivo in modificaciones):
+            continue
+        # Tabla que este mismo procedimiento actualiza o borra (saldo, estado, correlativo): no se sugiere NOLOCK.
+        if re.split(r"\s*\.\s*", tabla)[-1].strip("[]\"").lower() in actualizadas:
             continue
         destino = consultas if _es_tabla_de_consulta(set(_palabras_del_nombre(tabla))) else por_evaluar
         destino.append((match.start(2), tabla))
@@ -1053,7 +1091,7 @@ def _validar_collate_temporales(texto: str, limpio: str) -> List[Hallazgo]:
     El mismo mensaje de siempre, agrupado por tabla (pedido de la usuaria, 7 nov.): una viñeta por tabla con
     todas sus columnas; «Ver en el código» recorre tabla por tabla, columna por columna.
     """
-    agrupado = collate_agrupado(limpio, lambda posicion: _linea(texto, posicion))
+    agrupado = collate_agrupado(limpio, lambda posicion: _linea(texto, posicion), _tablas_para_descartar(limpio))
     if not agrupado:
         return []
     posicion, mensaje, grupos, lineas = agrupado
@@ -1077,7 +1115,8 @@ def _validar_comentarios(texto: str) -> List[Hallazgo]:
 def _validar_variables_de_tabla(texto: str, limpio: str) -> List[Hallazgo]:
     """Variables de tabla declaradas que no se leen en ninguna parte (usuaria, 8 nov.). Las que solo se declaran y las
     que se llenan pero no se leen van en observaciones separadas, cada una con su texto (13 nov.)."""
-    casos = variables_de_tabla_sin_uso(limpio)
+    descartes = _tablas_para_descartar(limpio)
+    casos = [c for c in variables_de_tabla_sin_uso(limpio) if c[0].lower() not in descartes]
     if not casos:
         return []
     llenadas = set(variables_de_tabla_llenadas(limpio, [variable for variable, _ in casos]))
@@ -1598,7 +1637,8 @@ def _validar_varchar_max(texto: str, limpio: str) -> List[Hallazgo]:
         if nombre and not conversion:
             usos = re.finditer(rf"(?<![\w@]){re.escape(nombre)}\b", limpio, re.IGNORECASE)
             # Un HTML (cuerpo de un correo, una tabla) también puede ser largo: se justifica igual.
-            es_json_xml = re.search(r"json|xml", nombre, re.IGNORECASE) or nombre_de_html(nombre) or prefijo_json(nombre) or any(
+            es_json_xml = re.search(r"json|xml", nombre, re.IGNORECASE) or nombre_de_html(nombre) or prefijo_json(nombre) or (
+                nombre.startswith("@") and _va_a_columna_json(limpio, nombre)) or any(
                 _USO_JSON_XML.search(_sentencia_varchar(limpio, uso.start())) or arma_html(texto, limpio, uso.start())
                 for uso in usos
             )
@@ -1703,38 +1743,6 @@ def _duracion_en_palabras(valor: str) -> str:
     if not trozos:
         return ""
     return trozos[0] if len(trozos) == 1 else f"{', '.join(trozos[:-1])} y {trozos[-1]}"
-
-
-def _argumentos_de_primer_nivel(contenido: str) -> List[str]:
-    """«'msg', 0, 1, @cMes» → ['msg', '0', '1', '@cMes']: separa por comas fuera de paréntesis y de cadenas."""
-    partes, profundidad, en_cadena, inicio = [], 0, False, 0
-    for indice, caracter in enumerate(contenido):
-        if caracter == "'":
-            en_cadena = not en_cadena
-        elif en_cadena:
-            continue
-        elif caracter == "(":
-            profundidad += 1
-        elif caracter == ")":
-            profundidad -= 1
-        elif caracter == "," and profundidad == 0:
-            partes.append(contenido[inicio:indice].strip())
-            inicio = indice + 1
-    partes.append(contenido[inicio:].strip())
-    return partes
-
-
-def _raiserror_informativo(limpio: str, despues: int) -> bool:
-    """
-    RAISERROR con severidad de 0 a 10: es un mensaje de avance, no un error (RAISERROR('OK %s', 0, 1, @cMes) WITH
-    NOWAIT muestra el avance al momento). THROW no sirve para eso: siempre es un error y detiene la ejecución
-    (usuaria, 30 nov., 215PSN2026_INSERT_HIST).
-    """
-    apertura = re.match(r"\s*\(", limpio[despues:])
-    if not apertura:
-        return False
-    argumentos = _argumentos_de_primer_nivel(_contenido_entre_parentesis(limpio, despues + apertura.end() - 1))
-    return len(argumentos) >= 2 and argumentos[1].isdigit() and int(argumentos[1]) <= 10
 
 
 def _validar_raiserror(texto: str, limpio: str) -> List[Hallazgo]:
