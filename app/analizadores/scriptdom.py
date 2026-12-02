@@ -32,7 +32,7 @@ from app.analizadores.comentario_sin_apertura import (
 )
 from app.analizadores.scriptdom_mensajes import (
     MENSAJES, consulta_de_nulos, consulta_de_tipos, es_formato_de_fecha_corto, lineas_del_hecho, mensaje_agrupado, mensaje_hecho,
-    grupos_isnull_validar, mensaje_isnull_validar_partes, mensaje_varchar_sin_tamano_entero,
+    grupos_isnull_validar, mensaje_isnull_validar_partes, mensaje_pista_sin_with, mensaje_varchar_sin_tamano_entero,
     mensaje_varchar_sin_tamano_fecha, severidad,
 )
 from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
@@ -232,6 +232,8 @@ def mensaje_del_tipo(tipo: str, hechos: List[Dict]) -> Optional[str]:
         return mensaje_varchar_sin_tamano_entero(hechos)
     if tipo == "ISNULL_VALIDAR_NULOS":
         return " ".join(mensaje_isnull_validar_partes(hechos))
+    if tipo == "PISTA_SIN_WITH":
+        return mensaje_pista_sin_with(hechos)
     return mensaje_agrupado(hechos)
 
 

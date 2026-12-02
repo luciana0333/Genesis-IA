@@ -117,6 +117,23 @@ def variables_de_tabla_sin_uso(limpio: str) -> List[Tuple[str, int]]:
 
 
 _INSERT_ANTES = re.compile(r"\bINSERT(?:\s+INTO)?\s*$", re.IGNORECASE)
+_DESPUES_DEL_INSERT = re.compile(r"\s*(?:\([^()]*\)\s*)?EXEC(?:UTE)?\b", re.IGNORECASE)
+
+
+def tablas_para_descartar_exec(limpio: str, variables: List[str]) -> List[str]:
+    """
+    De las variables de tabla sin uso, las que solo se llenan con INSERT INTO @T [(cols)] EXEC …: sirven para que el
+    resultado del procedimiento llamado no salga al cliente (usuaria, 1 dic., EXEC sp_generamovnro en 5 PA de
+    Captaciones). Es un patrón válido: no se marca como «sin uso» ni se le pide COLLATE.
+    """
+    descartes = []
+    for variable in variables:
+        patron = re.compile(rf"(?<![\w@]){re.escape(variable)}(?![\w$#])", re.IGNORECASE)
+        llenados = [uso for uso in patron.finditer(limpio)
+                    if _INSERT_ANTES.search(limpio, max(0, uso.start() - 60), uso.start())]
+        if llenados and all(_DESPUES_DEL_INSERT.match(limpio, uso.end()) for uso in llenados):
+            descartes.append(variable)
+    return descartes
 
 
 def variables_de_tabla_llenadas(limpio: str, variables: List[str]) -> List[str]:

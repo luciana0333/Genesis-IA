@@ -208,6 +208,10 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private bool ejecutaDinamico;
     private bool xactAbort;
     private bool anidamientoAvisado;
+    // ROLLBACK_CON_TRANCOUNT_MAYOR_A_1: transacciones abiertas una dentro de otra (BEGIN TRAN sin COMMIT antes) y
+    // SAVE TRANSACTION. Con un solo nivel, «IF @@TRANCOUNT > 1» nunca se cumple (usuaria, 1 dic., PA_INSERCTSSUELDOS).
+    private int nivelTransaccion, nivelTransaccionMaximo;
+    private bool usaSavepoint;
 
     private int profundidadWhile, profundidadCondicion, profundidadCase, profundidadExists, profundidadTry,
                 profundidadCatch, profundidadGuarda, profundidadAnidamiento;
@@ -1678,6 +1682,10 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private bool DeUnaTemporalDeUnaFila(QuerySpecification consulta)
     {
         if (consulta.FromClause.TableReferences.Count != 1) return false;
+        // FROM dbo.FN_NET_GENERAL_GetTableCodigoRetorno(@nIDOrigen, @nIDSubOrigen, @CodigoRetorno): la función ya
+        // filtra por sus parámetros (usuaria, 1 dic., PA_CCE_Inmediatas_ExtTransfInterbancaria). Sin parámetros, no.
+        var funcion = consulta.FromClause.TableReferences[0] as SchemaObjectFunctionTableReference;
+        if (funcion != null) return funcion.Parameters.Count > 0;
         var tabla = consulta.FromClause.TableReferences[0] as NamedTableReference;
         return tabla != null && temporalesDeUnaFila.Contains(Nombre(tabla.SchemaObject));
     }
@@ -1720,6 +1728,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
     {
         // Un ELSE IF no es un nivel más de anidamiento.
         bool guarda = Contiene(si.Predicate, "@@TRANCOUNT", "XACT_STATE");
+        if (guarda && profundidadCatch > 0 && !usaSavepoint && nivelTransaccionMaximo < 2 && ExigeMasDeUnaTransaccion(si.Predicate)
+            && Contiene(si.ThenStatement, "ROLLBACK"))
+            Agregar("ROLLBACK_CON_TRANCOUNT_MAYOR_A_1", si.StartLine, "condicion", Texto(si.Predicate));
         if (guarda) profundidadGuarda++;
         si.Predicate.Accept(this);
         Anidar(si.StartLine, +1);
@@ -1728,6 +1739,33 @@ public class GenesisVisitante : TSqlFragmentVisitor
         else { if (si.ElseStatement != null) si.ElseStatement.Accept(this); Anidar(0, -1); }
         if (guarda) profundidadGuarda--;
     }
+
+    // «@@TRANCOUNT > 1» o «@@TRANCOUNT >= 2» (también al revés: «1 < @@TRANCOUNT»).
+    private static bool ExigeMasDeUnaTransaccion(BooleanExpression predicado)
+    {
+        var comparacion = predicado as BooleanComparisonExpression;
+        if (comparacion == null)
+        {
+            var parentesis = predicado as BooleanParenthesisExpression;
+            return parentesis != null && ExigeMasDeUnaTransaccion(parentesis.Expression);
+        }
+        bool izquierda = comparacion.FirstExpression is GlobalVariableExpression
+            && string.Equals(((GlobalVariableExpression)comparacion.FirstExpression).Name, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase);
+        bool derecha = comparacion.SecondExpression is GlobalVariableExpression
+            && string.Equals(((GlobalVariableExpression)comparacion.SecondExpression).Name, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase);
+        var numero = (izquierda ? comparacion.SecondExpression : derecha ? comparacion.FirstExpression : null) as IntegerLiteral;
+        if (numero == null) return false;
+        int valor;
+        if (!int.TryParse(numero.Value, out valor)) return false;
+        var tipo = comparacion.ComparisonType;
+        if (derecha)  // 1 < @@TRANCOUNT  ≡  @@TRANCOUNT > 1
+            tipo = tipo == BooleanComparisonType.LessThan ? BooleanComparisonType.GreaterThan
+                 : tipo == BooleanComparisonType.LessThanOrEqualTo ? BooleanComparisonType.GreaterThanOrEqualTo : tipo;
+        return (tipo == BooleanComparisonType.GreaterThan && valor >= 1)
+            || (tipo == BooleanComparisonType.GreaterThanOrEqualTo && valor >= 2);
+    }
+
+    public override void Visit(SaveTransactionStatement guardar) { usaSavepoint = true; }
 
     public override void ExplicitVisit(WhileStatement mientras)
     {
@@ -1782,6 +1820,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void Visit(BeginTransactionStatement inicio)
     {
         if (profundidadFuncion > 0) { EfectoEnFuncion("BEGIN TRANSACTION", inicio.StartLine); return; }
+        if (profundidadCatch == 0) nivelTransaccionMaximo = Math.Max(nivelTransaccionMaximo, ++nivelTransaccion);
         if (profundidadTry == 0 && !xactAbort && !transaccionesProtegidas.Contains(inicio.StartOffset))
             Agregar("TRANSACCION_SIN_TRY", inicio.StartLine);
     }
@@ -1797,6 +1836,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void Visit(CommitTransactionStatement confirmar)
     {
         if (profundidadFuncion > 0) { EfectoEnFuncion("COMMIT", confirmar.StartLine); return; }
+        if (profundidadCatch == 0 && nivelTransaccion > 0) nivelTransaccion--;
         RevisarThrowComoNombre(confirmar, "COMMIT TRANSACTION");
     }
 
@@ -1842,6 +1882,18 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void Visit(NamedTableReference referencia)
     {
         TemporalEnFuncion(Nombre(referencia.SchemaObject), referencia.StartLine);
+        RevisarPistaSinWith(referencia);
+    }
+
+    // «FROM NETLogTrx (NOLOCK)»: la pista sin WITH es sintaxis obsoleta (deprecated) según Microsoft; lo correcto es
+    // «WITH (NOLOCK)» (usuaria, 1 dic., PA_CCE_Inmediatas_ExtTransfInterbancaria).
+    private void RevisarPistaSinWith(NamedTableReference referencia)
+    {
+        if (referencia.TableHints == null || referencia.TableHints.Count == 0 || referencia.ScriptTokenStream == null) return;
+        for (int i = referencia.FirstTokenIndex; i <= referencia.LastTokenIndex; i++)
+            if (referencia.ScriptTokenStream[i].TokenType == TSqlTokenType.With) return;
+        var pistas = string.Join(", ", referencia.TableHints.Select(p => Texto(p)));
+        Agregar("PISTA_SIN_WITH", referencia.StartLine, "tabla", Nombre(referencia.SchemaObject), "pista", pistas);
     }
 
     // «ROLLBACK TRANSACTION» y en la línea siguiente «THROW», sin «;»: SQL Server acepta el código, pero toma THROW como el

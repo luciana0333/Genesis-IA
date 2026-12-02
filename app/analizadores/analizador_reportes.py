@@ -11,8 +11,11 @@ from app.analizadores.create_or_alter import create_or_alter
 from app.analizadores.dependencia_bi import dependencia_bi
 from app.analizadores.numero_comparado_con_texto import numero_comparado_con_texto
 from app.analizadores.encabezado import (
-    encabezado_observado, mensaje_nombre_encabezado_distinto, nombre_del_encabezado_distinto,
+    alter_de_un_procedimiento_nuevo, encabezado_observado, mensaje_nombre_encabezado_distinto,
+    nombre_del_encabezado_distinto,
 )
+# Casos válidos compartidos con Procedimientos (una sola copia; usuaria, 1 dic.: «eso debería estar también en reporte»).
+from app.analizadores.excepciones_compartidas import raiserror_informativo, tablas_para_descartar, va_a_columna_json
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
 from app.analizadores.agrupar_casos import Plantilla, accion_del_primero, agrupar_casos
 from app.analizadores.plantillas_agrupadas import PLANTILLA_COLLATE_DATABASE_DEFAULT, PLANTILLA_ESQUEMA_ENTRE_BASES
@@ -382,7 +385,7 @@ def _validar_comentarios_codigo(texto: str) -> List[Hallazgo]:
 def _validar_tablas_temporales(texto: str, limpio: str) -> List[Hallazgo]:
     """Columnas de texto de tablas temporales (#T) y variables de tabla (@T) sin COLLATE: una sola observación,
     agrupada por tabla, igual que en Negocio (pedido de la usuaria, 7 nov.)."""
-    agrupado = collate_agrupado(limpio, lambda posicion: _linea(texto, posicion))
+    agrupado = collate_agrupado(limpio, lambda posicion: _linea(texto, posicion), tablas_para_descartar(limpio))
     if not agrupado:
         return []
     posicion, mensaje, grupos, lineas = agrupado
@@ -603,7 +606,8 @@ def _validar_varchar_max(texto: str, limpio: str) -> List[Hallazgo]:
         if nombre:
             usos = re.finditer(rf"(?<![\w@]){re.escape(nombre)}\b", limpio, re.IGNORECASE)
             # Un HTML (cuerpo de un correo, una tabla) también puede ser largo: se justifica igual.
-            es_json_xml = re.search(r"json|xml", nombre, re.IGNORECASE) or nombre_de_html(nombre) or prefijo_json(nombre) or any(
+            es_json_xml = re.search(r"json|xml", nombre, re.IGNORECASE) or nombre_de_html(nombre) or prefijo_json(nombre) or (
+                nombre.startswith("@") and va_a_columna_json(limpio, nombre)) or any(
                 _USO_JSON_XML.search(_sentencia_varchar(limpio, uso.start())) or arma_html(texto, limpio, uso.start())
                 for uso in usos
             )
@@ -653,6 +657,8 @@ def _validar_control_de_flujo(texto: str, limpio: str) -> List[Hallazgo]:
                 f"procedimiento. Se sugiere evaluar alternativas de control de flujo.",
             ), match.group(1) or None))
     for match in re.finditer(r"\bRAISERROR\b", limpio, re.IGNORECASE):
+        if raiserror_informativo(limpio, match.end()):
+            continue  # severidad 0-10: mensaje de avance (WITH NOWAIT), no un error
         hallazgos.append(_hallazgo(
             texto, match.start(), "RAISERROR_USAR_THROW",
             "Se identificó el uso de RAISERROR para gestionar excepciones. Se recomienda emplear THROW como "
@@ -1038,10 +1044,20 @@ def _validar_funciones_reemplazables(texto: str, limpio: str) -> List[Hallazgo]:
     return hallazgos
 
 
+def _validar_alter_de_procedimiento_nuevo(texto: str, limpio: str) -> List[Hallazgo]:
+    """ALTER en un reporte recién creado y sin cambios en su historial: podría ser un CREATE (usuaria, 1 dic.)."""
+    observado = alter_de_un_procedimiento_nuevo(texto, limpio)
+    if not observado:
+        return []
+    posicion, mensaje = observado
+    return [_hallazgo(texto, posicion, "ALTER_EN_PROCEDIMIENTO_NUEVO", mensaje)]
+
+
 def _validar_variables_de_tabla(texto: str, limpio: str) -> List[Hallazgo]:
     """Variables de tabla declaradas que no se leen en ninguna parte (usuaria, 8 nov.). Las que solo se declaran y las
     que se llenan pero no se leen van en observaciones separadas, cada una con su texto (13 nov.)."""
-    casos = variables_de_tabla_sin_uso(limpio)
+    descartes = tablas_para_descartar(limpio)
+    casos = [c for c in variables_de_tabla_sin_uso(limpio) if c[0].lower() not in descartes]
     if not casos:
         return []
     llenadas = set(variables_de_tabla_llenadas(limpio, [variable for variable, _ in casos]))
@@ -1384,6 +1400,7 @@ def verificar_reporte(texto_sql: str) -> List[Hallazgo]:
     hallazgos.extend(_validar_hints(texto_sql, sin_comentarios))
     hallazgos.extend(_validar_indice_forzado(texto_sql, limpio))
     hallazgos.extend(_validar_encabezado(texto_sql, limpio))
+    hallazgos.extend(_validar_alter_de_procedimiento_nuevo(texto_sql, limpio))
     hallazgos.extend(_validar_nombre_del_encabezado(texto_sql, limpio))
     hallazgos.extend(_validar_create_or_alter(texto_sql, limpio))
     hallazgos.extend(_validar_dependencia_bi(texto_sql, limpio))

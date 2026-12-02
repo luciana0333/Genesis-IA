@@ -103,13 +103,15 @@ def hecho_por_tabla(tipo_tabla: str, tabla: str, columnas: List[str]) -> str:
 TABLAS_PARA_VER_EN_TABLA = 3
 
 
-def collate_agrupado(limpio: str, linea_de: Callable[[int], int]) -> Optional[Tuple[int, str, List[Dict], List[int]]]:
+def collate_agrupado(limpio: str, linea_de: Callable[[int], int],
+                     excluir: frozenset = frozenset()) -> Optional[Tuple[int, str, List[Dict], List[int]]]:
     """Una sola observación (Negocio y Reportes) con una viñeta por tabla y todas sus columnas sin COLLATE.
 
     Devuelve (posición, mensaje, grupos, líneas) o None. «grupos» permite a «Ver en el código» recorrer tabla
     por tabla, columna por columna. `linea_de` convierte una posición en su número de línea.
     """
-    por_tabla = columnas_sin_collate_por_tabla(limpio)
+    # `excluir`: tablas que no se comparan con nada (ej.: @T que solo recibe el resultado de un EXEC para descartarlo).
+    por_tabla = [p for p in columnas_sin_collate_por_tabla(limpio) if p[1].lower() not in excluir]
     if not por_tabla:
         return None
     hechos = [hecho_por_tabla(tipo, tabla, [c for _, c in columnas]) for tipo, tabla, columnas in por_tabla]

@@ -273,6 +273,15 @@ REGLAS_REPORTES = {
         alcance="reporte",
         activo=True,
     ),
+    "ALTER_EN_PROCEDIMIENTO_NUEVO": ReglaDiccionario(
+        codigo="ALTER_EN_PROCEDIMIENTO_NUEVO",
+        nombre="Posible CREATE en lugar de ALTER",
+        severidad="bajo",
+        descripcion="Reporte con ALTER cuyo encabezado indica que se creó hace poco (hasta 14 días) y no registra "
+                    "cambios en su historial: podría ser un CREATE (usuaria, 1 dic.).",
+        alcance="reporte",
+        activo=True,
+    ),
     "ENCABEZADO_PROCEDIMIENTO": ReglaDiccionario(
         codigo="ENCABEZADO_PROCEDIMIENTO",
         nombre="Procedimiento sin encabezado completo",
