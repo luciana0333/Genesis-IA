@@ -18,12 +18,102 @@ public static class GenesisRevisor
         arbol.Accept(ctes);
         var identidades = new GenesisBuscaIdentidad();
         arbol.Accept(identidades);
+        var soloEsNulo = new GenesisBuscaSoloEsNulo();
+        arbol.Accept(soloEsNulo);
         var visitante = new GenesisVisitante();
+        visitante.SoloEsNulo = soloEsNulo;
         visitante.NombresCte = ctes.Nombres;
         visitante.TemporalesDefinidas = identidades.Definidas;
         visitante.TemporalesConIdentity = identidades.ConIdentity;
         arbol.Accept(visitante);
+        visitante.Hallazgos.AddRange(GenesisDropSinTemporal.Revisar(arbol));
         return visitante.Hallazgos.OrderBy(h => (int)h["linea"]).ToList();
+    }
+}
+
+// DROP de una tabla temporal que no se crea ni se usa en todo el script: «DROP TABLE IF EXISTS #TmpRegistros» cuando
+// la temporal es #TmpRegistro (usuaria, 2 dic., CANALES.PA_NET_CCEExtArchivoRecep). Con IF EXISTS no da error: el DROP
+// no borra nada y nadie se entera. Se mira el script entero (una temporal sigue viva después de un GO).
+public static class GenesisDropSinTemporal
+{
+    private class Buscador : TSqlFragmentVisitor
+    {
+        public readonly List<Tuple<string, int, int, int>> Drops = new List<Tuple<string, int, int, int>>();
+        // Sin IF EXISTS ni IF OBJECT_ID(...) antes: si la tabla no existe, el DROP falla (error 3701, probado).
+        public readonly HashSet<string> SinValidar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private int dentroDeObjectId;
+
+        public override void ExplicitVisit(IfStatement si)
+        {
+            bool valida = si.Predicate != null && si.Predicate.ScriptTokenStream != null
+                && Enumerable.Range(si.Predicate.FirstTokenIndex, si.Predicate.LastTokenIndex - si.Predicate.FirstTokenIndex + 1)
+                    .Any(i => string.Equals(si.Predicate.ScriptTokenStream[i].Text, "OBJECT_ID", StringComparison.OrdinalIgnoreCase));
+            if (valida) dentroDeObjectId++;
+            base.ExplicitVisit(si);
+            if (valida) dentroDeObjectId--;
+        }
+
+        public override void Visit(DropTableStatement borrar)
+        {
+            foreach (var objeto in borrar.Objects)
+            {
+                string nombre = objeto.BaseIdentifier != null ? objeto.BaseIdentifier.Value : null;
+                if (nombre == null || !nombre.StartsWith("#")) continue;
+                Drops.Add(Tuple.Create(nombre, borrar.StartLine, borrar.FirstTokenIndex, borrar.LastTokenIndex));
+                if (!borrar.IsIfExists && dentroDeObjectId == 0) SinValidar.Add(nombre);
+            }
+        }
+    }
+
+    public static List<Dictionary<string, object>> Revisar(TSqlFragment arbol)
+    {
+        var resultado = new List<Dictionary<string, object>>();
+        var buscador = new Buscador();
+        arbol.Accept(buscador);
+        if (buscador.Drops.Count == 0 || arbol.ScriptTokenStream == null) return resultado;
+        // Todas las temporales que aparecen fuera de un DROP (CREATE, INSERT, SELECT, UPDATE, TRUNCATE, JOIN…).
+        var usadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fichas = arbol.ScriptTokenStream;
+        for (int i = 0; i < fichas.Count; i++)
+        {
+            string texto = fichas[i].Text;
+            if (string.IsNullOrEmpty(texto)) continue;
+            texto = texto.Trim('[', ']');
+            if (!texto.StartsWith("#")) continue;
+            if (buscador.Drops.Any(d => i >= d.Item3 && i <= d.Item4)) continue;
+            usadas.Add(texto);
+        }
+        var avisadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var borrado in buscador.Drops)
+        {
+            if (usadas.Contains(borrado.Item1) || !avisadas.Add(borrado.Item1)) continue;
+            var hallazgo = new Dictionary<string, object>();
+            hallazgo["tipo"] = "DROP_TEMPORAL_INEXISTENTE";
+            hallazgo["linea"] = borrado.Item2;
+            hallazgo["tabla"] = borrado.Item1;
+            hallazgo["parecida"] = Parecida(borrado.Item1, usadas) ?? "";
+            hallazgo["sin_validar"] = buscador.SinValidar.Contains(borrado.Item1);
+            resultado.Add(hallazgo);
+        }
+        return resultado;
+    }
+
+    // La temporal del script que difiere en una o dos letras (#TmpRegistros → #TmpRegistro), si hay una sola.
+    private static string Parecida(string nombre, IEnumerable<string> usadas)
+    {
+        var candidatas = usadas.Where(u => Distancia(nombre.ToLowerInvariant(), u.ToLowerInvariant()) <= 2).ToList();
+        return candidatas.Count == 1 ? candidatas[0] : null;
+    }
+
+    private static int Distancia(string a, string b)
+    {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (int i = 1; i <= a.Length; i++)
+            for (int j = 1; j <= b.Length; j++)
+                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+        return d[a.Length, b.Length];
     }
 }
 
@@ -42,6 +132,67 @@ public class GenesisDeclaracion
 }
 
 // Nombres de todas las CTE del script (WITH Nombre AS (...)).
+// Variables que solo se leen en «@v IS NULL» / «@v IS NOT NULL» (usuaria, 2 dic.,
+// CAPTACIONES.AperNorE_InsCuentaCtsDigital_SP: SET @IdCanalElect = (SELECT TOP 1 …) … IF (@IdCanalElect IS NULL)).
+// Con un TOP 1 así solo se pregunta si existe algún registro: da igual qué fila traiga. También anota qué variable
+// recibe cada subconsulta de SET @v = (SELECT …) y DECLARE @v = (SELECT …).
+public class GenesisBuscaSoloEsNulo : TSqlFragmentVisitor
+{
+    private readonly HashSet<int> asignaciones = new HashSet<int>();
+    private readonly HashSet<int> enEsNulo = new HashSet<int>();
+    private readonly List<VariableReference> referencias = new List<VariableReference>();
+    // Posición de la consulta (SELECT TOP 1 …) -> variable que recibe su valor.
+    public readonly Dictionary<int, string> VariableDeLaSubconsulta = new Dictionary<int, string>();
+
+    private static ScalarExpression Desenvuelta(ScalarExpression expresion)
+    {
+        while (expresion is ParenthesisExpression) expresion = ((ParenthesisExpression)expresion).Expression;
+        return expresion;
+    }
+
+    private void AnotarSubconsulta(ScalarExpression valor, string variable)
+    {
+        var subconsulta = Desenvuelta(valor) as ScalarSubquery;
+        var consulta = subconsulta != null ? subconsulta.QueryExpression as QuerySpecification : null;
+        if (consulta != null) VariableDeLaSubconsulta[consulta.StartOffset] = variable;
+    }
+
+    public override void Visit(SetVariableStatement asignacion)
+    {
+        if (asignacion.Variable == null) return;
+        asignaciones.Add(asignacion.Variable.StartOffset);
+        // SET @v = (…) solamente; SET @v += (…) también lee el valor anterior.
+        if (asignacion.AssignmentKind == AssignmentKind.Equals) AnotarSubconsulta(asignacion.Expression, asignacion.Variable.Name);
+    }
+
+    public override void Visit(SelectSetVariable asignacion)
+    {
+        if (asignacion.Variable != null && asignacion.AssignmentKind == AssignmentKind.Equals)
+            asignaciones.Add(asignacion.Variable.StartOffset);
+    }
+
+    public override void Visit(DeclareVariableElement declaracion)
+    {
+        if (declaracion.Value != null) AnotarSubconsulta(declaracion.Value, declaracion.VariableName.Value);
+    }
+
+    public override void Visit(BooleanIsNullExpression esNulo)
+    {
+        var variable = Desenvuelta(esNulo.Expression) as VariableReference;
+        if (variable != null) enEsNulo.Add(variable.StartOffset);
+    }
+
+    public override void Visit(VariableReference variable) { referencias.Add(variable); }
+
+    /// Se lee al menos una vez y todas sus lecturas son «IS NULL» / «IS NOT NULL».
+    public bool SoloSePreguntaSiEsNula(string nombre)
+    {
+        var lecturas = referencias.Where(r => string.Equals(r.Name, nombre, StringComparison.OrdinalIgnoreCase)
+            && !asignaciones.Contains(r.StartOffset)).ToList();
+        return lecturas.Count > 0 && lecturas.All(r => enEsNulo.Contains(r.StartOffset));
+    }
+}
+
 public class GenesisBuscaCtes : TSqlFragmentVisitor
 {
     public readonly HashSet<string> Nombres = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -168,6 +319,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
 {
     public readonly List<Dictionary<string, object>> Hallazgos = new List<Dictionary<string, object>>();
     public HashSet<string> NombresCte = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public GenesisBuscaSoloEsNulo SoloEsNulo = new GenesisBuscaSoloEsNulo();
     public HashSet<string> TemporalesDefinidas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> TemporalesConIdentity = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     // Condiciones de los CASE / IIF abiertos: una división dentro de uno que valida el divisor ya está protegida.
@@ -868,6 +1020,8 @@ public class GenesisVisitante : TSqlFragmentVisitor
     {
         if (llamada.DataType == null) return;
         MarcarConversion(llamada.DataType, llamada.Parameter);
+        // Con formato ya no es «fecha sin formato»: el formato decide el largo (y si está en una variable, no se sabe).
+        if (llamada.Style != null) conversionesDeFecha.Remove(llamada.DataType.StartOffset);
         var estilo = llamada.Style as IntegerLiteral;
         int numero;
         if (estilo != null && int.TryParse(estilo.Value, out numero)) estilosDeConversion[llamada.DataType.StartOffset] = numero;
@@ -881,6 +1035,50 @@ public class GenesisVisitante : TSqlFragmentVisitor
         tiposDeConversion.Add(tipo.StartOffset);
         var entero = EnteroConvertido(convertido);
         if (entero != null) conversionesDeEntero[tipo.StartOffset] = entero;
+        if (EsFechaCorta(convertido)) conversionesDeFecha.Add(tipo.StartOffset);
+    }
+
+    // CAST/CONVERT de una fecha a texto sin tamaño ni formato (CONVERT(VARCHAR, CAST(@dFecha AS DATE))), por la posición
+    // de su tipo: no se observa (usuaria, 2 dic.). Probado en SQL Server: DATE 10, DATETIME 19, DATETIME2 27, TIME 16
+    // caracteres, nunca pasan de 30. DATETIMEOFFSET no entra: llega a 34 y se corta la zona horaria (sigue en alto).
+    private readonly HashSet<int> conversionesDeFecha = new HashSet<int>();
+    private static readonly HashSet<string> FamiliasFechaCorta = new HashSet<string>
+        { "date", "datetime", "smalldatetime", "datetime2", "time" };
+    private static readonly HashSet<string> FuncionesFechaCorta = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "EOMONTH" };
+
+    /// Lo convertido es seguro una fecha que no pasa de 30 caracteres: CAST/CONVERT a un tipo de fecha, una variable
+    /// declarada como fecha, GETDATE() y similares. Si no se sabe, false (se queda en alto).
+    private bool EsFechaCorta(ScalarExpression expresion)
+    {
+        while (expresion is ParenthesisExpression) expresion = ((ParenthesisExpression)expresion).Expression;
+        // (SELECT CONVERT(DATE, nConsSisValor, 103) FROM dbo.ConstSistema WHERE ...): lo que devuelve la subconsulta.
+        var subconsulta = expresion as ScalarSubquery;
+        if (subconsulta != null)
+        {
+            var consulta = subconsulta.QueryExpression as QuerySpecification;
+            if (consulta == null || consulta.SelectElements.Count != 1) return false;
+            var columna = consulta.SelectElements[0] as SelectScalarExpression;
+            return columna != null && EsFechaCorta(columna.Expression);
+        }
+        DataTypeReference destino = null;
+        if (expresion is CastCall) destino = ((CastCall)expresion).DataType;
+        else if (expresion is ConvertCall) destino = ((ConvertCall)expresion).DataType;
+        else if (expresion is TryCastCall) destino = ((TryCastCall)expresion).DataType;
+        else if (expresion is TryConvertCall) destino = ((TryConvertCall)expresion).DataType;
+        if (destino != null)
+        {
+            var sql = destino as SqlDataTypeReference;
+            return sql != null && FamiliasFechaCorta.Contains(sql.SqlDataTypeOption.ToString().ToLowerInvariant());
+        }
+        var funcion = expresion as FunctionCall;
+        if (funcion != null) return funcion.CallTarget == null && FuncionesFechaCorta.Contains(funcion.FunctionName.Value);
+        var sinParentesis = expresion as ParameterlessCall;
+        if (sinParentesis != null) return sinParentesis.ParameterlessCallType == ParameterlessCallType.CurrentTimestamp;
+        var variable = expresion as VariableReference;
+        if (variable == null) return false;
+        var declaracion = Declarada(variable.Name, variable.StartOffset);
+        return declaracion != null && FamiliasFechaCorta.Contains(declaracion.Familia);
     }
 
     /// (texto, tipo) si lo convertido es seguro un número entero; null si no se sabe (se queda en alto).
@@ -929,6 +1127,8 @@ public class GenesisVisitante : TSqlFragmentVisitor
             else if (enConversion && estilosDeConversion.TryGetValue(tipo.StartOffset, out estilo))
                 Agregar("VARCHAR_SIN_TAMANO_FECHA", tipo.StartLine, "tipoDato", nombre, "estilo", estilo,
                         "largo", 30, "contexto", "conversion");
+            else if (enConversion && conversionesDeFecha.Contains(tipo.StartOffset))
+                return;  // fecha sin formato: nunca pasa de 30 caracteres (usuaria, 2 dic.)
             else if (largoVariable || enConversion)
                 Agregar("VARCHAR_SIN_TAMANO", tipo.StartLine, "tipoDato", nombre, "largo", enConversion ? 30 : 1,
                         "contexto", enConversion ? "conversion" : "declaracion");
@@ -1035,6 +1235,19 @@ public class GenesisVisitante : TSqlFragmentVisitor
         // Igual si el SELECT solo devuelve valores fijos, aunque los convierta: SELECT TOP 1 CAST(3082.00 AS MONEY),
         // '0000000000' FROM #T WHERE … (caso real PA_PagosTramas_Ins, usuaria, 24 nov.).
         bool soloVerificaExistencia = elementos.Count > 0 && elementos.All(EsElementoDeValorFijo);
+        // O si la variable que recibe el valor solo se usa en «IS NULL» (usuaria, 2 dic.): igual solo verifica que exista.
+        if (!soloVerificaExistencia && consulta.TopRowFilter != null)
+        {
+            var variables = new List<string>();
+            if (elementos.Count > 0 && elementos.All(e => e is SelectSetVariable))
+                variables.AddRange(elementos.Cast<SelectSetVariable>().Select(e => e.Variable.Name));
+            else
+            {
+                string receptora;
+                if (SoloEsNulo.VariableDeLaSubconsulta.TryGetValue(consulta.StartOffset, out receptora)) variables.Add(receptora);
+            }
+            soloVerificaExistencia = variables.Count > 0 && variables.All(SoloEsNulo.SoloSePreguntaSiEsNula);
+        }
         if (consulta.TopRowFilter != null && consulta.OrderByClause == null && consulta.FromClause != null
             && profundidadExists == 0 && !todoAgregado && !consulta.TopRowFilter.WithTies && !soloVerificaExistencia
             && !TopDeTodasLasFilas(consulta.TopRowFilter))
@@ -1686,8 +1899,34 @@ public class GenesisVisitante : TSqlFragmentVisitor
         // filtra por sus parámetros (usuaria, 1 dic., PA_CCE_Inmediatas_ExtTransfInterbancaria). Sin parámetros, no.
         var funcion = consulta.FromClause.TableReferences[0] as SchemaObjectFunctionTableReference;
         if (funcion != null) return funcion.Parameters.Count > 0;
+        // @xml.nodes('AperturaCts'): el nodo raíz del XML, siempre una fila (usuaria, 2 dic.,
+        // CAPTACIONES.AperNorE_InsCuentaCts_SP). También 'AperturaCts/Captaciones[1]': cada paso después de la raíz
+        // toma solo el primero.
+        var metodo = consulta.FromClause.TableReferences[0] as VariableMethodCallTableReference;
+        if (metodo != null) return string.Equals(metodo.MethodName.Value, "nodes", StringComparison.OrdinalIgnoreCase)
+            && metodo.Parameters.Count == 1 && metodo.Parameters[0] is StringLiteral
+            && RutaDeUnNodo(((StringLiteral)metodo.Parameters[0]).Value);
         var tabla = consulta.FromClause.TableReferences[0] as NamedTableReference;
         return tabla != null && temporalesDeUnaFila.Contains(Nombre(tabla.SchemaObject));
+    }
+
+    /// 'Raiz', '/Raiz', 'Raiz[1]' o 'Raiz/Hijo[1]/Nieto[1]': una sola fila. No: '//X' (cualquier nivel), 'Raiz/Hijo'
+    /// (puede repetirse), '*' en un paso, otro predicado ('Raiz[@Id=1]'), ejes ('..', 'descendant::') ni '|'.
+    private static bool RutaDeUnNodo(string ruta)
+    {
+        if (ruta == null) return false;
+        ruta = ruta.Trim();
+        if (ruta.StartsWith("/")) ruta = ruta.Substring(1);
+        if (ruta.Length == 0 || ruta.Contains("|") || ruta.Contains("::")) return false;
+        var pasos = ruta.Split('/');
+        for (int i = 0; i < pasos.Length; i++)
+        {
+            string paso = pasos[i].Trim();
+            if (paso.EndsWith("[1]")) paso = paso.Substring(0, paso.Length - 3).TrimEnd();
+            else if (i > 0) return false;  // un hijo sin [1] puede venir varias veces
+            if (!System.Text.RegularExpressions.Regex.IsMatch(paso, @"^[A-Za-z_][\w.\-]*(:[A-Za-z_][\w.\-]*)?$")) return false;
+        }
+        return true;
     }
 
     private void RevisarCaseSinElse(TSqlFragment caso, ScalarExpression sino)

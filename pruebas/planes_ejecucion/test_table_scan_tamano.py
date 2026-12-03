@@ -45,6 +45,7 @@ class TestTableScanSegunTamano(unittest.TestCase):
         self.assertEqual(hallazgo.tablas, [{
             "tabla": "[dbo].[Creditos]", "consulta": 1, "filasTabla": 12_400_000, "filasLeidas": 12_400_000,
             "filasDevueltas": 35, "grande": True, "nodos": [{"consulta": 1, "nodo": "1"}],
+            "nodosImagen": [{"consulta": 1, "nodo": "1"}],  # la imagen: una tarjeta con sus consultas (2 dic.)
         }])
 
     def test_tabla_pequena_sigue_evaluando_la_pk(self):

@@ -61,6 +61,50 @@ class VarcharFechaTest(unittest.TestCase):
             with self.subTest(sql=sql):
                 self.assertEqual([(h.regla, h.severidad.value) for h in _varchar(sql)], [("VARCHAR_SIN_TAMANO", "alto")])
 
+    def test_fecha_sin_formato_no_se_observa(self):
+        # Usuaria, 2 dic. (Captaciones.AperLoteE_InsCuentaCts_SP L375): una fecha sin formato no pasa de 30 caracteres.
+        casos = {
+            "el caso real": "DECLARE @dFecha DATETIME = GETDATE()\n"
+                            "SET @dFecha = (SELECT CONVERT(DATETIME,(CONVERT(VARCHAR,(CAST(@dFecha AS DATE))) + ' ' "
+                            "+ CONVERT(VARCHAR(8),GETDATE(),108)),121))",
+            "CAST a DATETIME2": "SELECT CAST(CAST(@x AS DATETIME2) AS VARCHAR)",
+            "CONVERT a TIME": "SELECT CONVERT(NVARCHAR, CONVERT(TIME, @x))",
+            "variable DATE": "DECLARE @d DATE = GETDATE()\nSELECT CAST(@d AS VARCHAR)",
+            "variable SMALLDATETIME": "DECLARE @d SMALLDATETIME = GETDATE()\nSELECT CONVERT(VARCHAR, @d)",
+            "GETDATE()": "SELECT CONVERT(VARCHAR, GETDATE())",
+            "SYSDATETIME()": "SELECT CAST(SYSDATETIME() AS VARCHAR)",
+            "CURRENT_TIMESTAMP": "SELECT CAST(CURRENT_TIMESTAMP AS VARCHAR)",
+            "EOMONTH": "SELECT CAST(EOMONTH(GETDATE()) AS VARCHAR)",
+            "parámetro DATETIME": "CREATE PROCEDURE dbo.P @dFec DATETIME AS SELECT CONVERT(VARCHAR, @dFec)",
+            "CHAR sin tamaño": "SELECT CONVERT(CHAR, CAST(@x AS DATE))",
+            # FluGenSol_InsPropuesta_SP L209: la fecha sale de una subconsulta.
+            "subconsulta que devuelve una fecha": "SELECT CONVERT(VARCHAR,(SELECT CONVERT(DATE,nConsSisValor,103) "
+                                                  "FROM DBO.ConstSistema WITH(NOLOCK) WHERE nConsSisCod = 16))",
+        }
+        for caso, sql in casos.items():
+            with self.subTest(caso=caso):
+                self.assertEqual(_varchar(sql), [], sql)
+
+    def test_fecha_que_se_corta_o_no_se_sabe_sigue_en_alto(self):
+        casos = {
+            # Probado en SQL Server: 2026-12-02 21:38:32.7428996 -0 (pierde la zona horaria -05:00).
+            "DATETIMEOFFSET": "SELECT CONVERT(VARCHAR, SYSDATETIMEOFFSET())",
+            "variable DATETIMEOFFSET": "DECLARE @d DATETIMEOFFSET = SYSDATETIMEOFFSET()\nSELECT CAST(@d AS VARCHAR)",
+            "CAST a DATETIMEOFFSET": "SELECT CAST(CAST(@x AS DATETIMEOFFSET) AS VARCHAR)",
+            "variable sin declarar (no se sabe el tipo)": "SELECT CONVERT(VARCHAR, @dFecha)",
+            "variable de texto con prefijo d": "DECLARE @dFecha VARCHAR(50) = 'x'\nSELECT CAST(@dFecha AS VARCHAR)",
+            "columna (no se sabe el tipo)": "SELECT CONVERT(VARCHAR, dFecha) FROM dbo.T",
+            "DATEADD (devuelve el tipo de lo que recibe)": "SELECT CONVERT(VARCHAR, DATEADD(DAY, 1, @x))",
+            "fecha concatenada con texto": "SELECT CAST(CAST(@x AS DATE) + 'abc' AS VARCHAR)",
+            "función propia con el mismo nombre": "SELECT CONVERT(VARCHAR, dbo.GETDATE())",
+            "subconsulta que devuelve texto": "SELECT CONVERT(VARCHAR,(SELECT cNombre FROM dbo.T WHERE nId = 1))",
+            "subconsulta con DATETIMEOFFSET": "SELECT CONVERT(VARCHAR,(SELECT SYSDATETIMEOFFSET()))",
+        }
+        for caso, sql in casos.items():
+            with self.subTest(caso=caso):
+                self.assertEqual([(h.regla, h.severidad.value) for h in _varchar(sql)],
+                                 [("VARCHAR_SIN_TAMANO", "alto")], sql)
+
     def test_con_tamano_no_se_marca(self):
         self.assertEqual(_varchar("SELECT CONVERT(VARCHAR(10), GETDATE(), 103), CONVERT(VARCHAR(19), GETDATE(), 120)"), [])
 

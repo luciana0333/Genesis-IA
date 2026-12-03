@@ -82,13 +82,34 @@ def _comentarios(texto: str) -> List[Tuple[int, str]]:
     return resultado
 
 
+# Una descripción que empieza con una palabra de SQL: «--UPDATE EN LA TABLA TEMPORAL DE CUENTAS APERTURADAS»
+# (usuaria, 2 dic., CAPTACIONES.ExtNorE_InsExtornoAper_SP). Tras la sentencia viene una palabra del español y la
+# línea no tiene ningún signo de código. No se incluyen A, Y, O, E: pueden ser alias (DELETE A FROM …).
+_PALABRAS_DEL_ESPANOL = {
+    "EN", "DE", "DEL", "AL", "LA", "LAS", "LO", "LOS", "EL", "UN", "UNA", "UNOS", "UNAS", "PARA", "QUE", "CON", "POR",
+    "SEGUN", "SEGÚN", "SE", "SI", "SIN", "SU", "SUS", "CUANDO", "DONDE", "ENTRE", "SOBRE", "HACIA", "DESDE", "HASTA",
+    "ESTA", "ESTE", "ESTOS", "ESTAS", "ESA", "ESE", "ESOS", "ESAS",
+}
+_SENTENCIA_Y_PALABRA = re.compile(
+    rf"(?:--|/\*)\s*(?:\(\s*)*(?:{_SENTENCIAS})\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]+)\b(.*)", re.IGNORECASE | re.DOTALL)
+_SIGNOS_DE_CODIGO = re.compile(r"[=@.'(),*<>#\[\]+;]")
+
+
+def _es_descripcion(comentario: str) -> bool:
+    match = _SENTENCIA_Y_PALABRA.match(comentario.rstrip())
+    if not match or match.group(1).upper() not in _PALABRAS_DEL_ESPANOL:
+        return False
+    resto = re.sub(r"\*/\s*$", "", match.group(2))  # el cierre de /* … */ no es un signo de código
+    return not _SIGNOS_DE_CODIGO.search(resto)
+
+
 def comentarios_con_codigo(texto: str) -> List[int]:
     """Posiciones de los comentarios que contienen código SQL (sin las variables de prueba ni el EXEC de ejemplo)."""
     procedimiento = nombre_del_procedimiento(texto)
     posiciones = []
     for posicion, comentario in _comentarios(texto):
         patron = _CODIGO_EN_LINEA if comentario.startswith("--") else _CODIGO_EN_BLOQUE
-        if not patron.match(comentario.rstrip()):
+        if not patron.match(comentario.rstrip()) or _es_descripcion(comentario):
             continue
         if es_bloque_de_prueba(texto, posicion, procedimiento):
             continue

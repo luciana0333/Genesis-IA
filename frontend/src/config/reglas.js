@@ -54,6 +54,7 @@ export const NOMBRES_REGLAS = {
   DIVISION_SIN_NULLIF: 'División que puede fallar por cero',
   ROLLBACK_SIN_VALIDAR: 'ROLLBACK sin validar la transacción',
   PISTA_SIN_WITH: 'Uso de NOLOCK sin WITH',
+  DROP_TEMPORAL_INEXISTENTE: 'DROP de una tabla temporal que no existe',
   ROLLBACK_CON_TRANCOUNT_MAYOR_A_1: 'ROLLBACK que nunca se ejecuta (@@TRANCOUNT > 1)',
   TRANSACCION_SIN_TRY: 'Transacción sin TRY / CATCH',
   CODIGO_INALCANZABLE: 'Código después de RETURN',

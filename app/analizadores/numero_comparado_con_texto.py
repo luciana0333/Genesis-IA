@@ -97,12 +97,21 @@ def _consulta_tipo(tabla: str, columna: str) -> str:
             f"WHERE {filtro_esquema}TABLE_NAME = '{nombre}' AND COLUMN_NAME = '{columna}'")
 
 
+def _prefijo_numerico(columna: str, con_mayusculas: bool) -> bool:
+    """nPrdEstado (n + mayúscula). Con `con_mayusculas`, también NPRDESTADO, todo en mayúsculas como en los PA antiguos
+    (usuaria, 2 dic., dbo.CAPCARGOCTASAHORROS: «NPRDESTADO NOT IN ('1300','1400','1500')»; siempre para validar)."""
+    if re.match(r"n[A-Z]", columna):
+        return True
+    return con_mayusculas and len(columna) > 2 and columna.isupper() and columna.startswith("N")
+
+
 def numero_comparado_con_texto(
-    texto: str, limpio: str, linea_de: Callable[[int], int],
+    texto: str, limpio: str, linea_de: Callable[[int], int], con_mayusculas: bool = False,
 ) -> Optional[Tuple[int, str, List[int], bool, Optional[str]]]:
     """(posición, mensaje, líneas, hay_certeza, consulta) con todas las comparaciones, o None.
 
     `limpio` vacía el contenido de los textos (mismas posiciones): el valor se lee de `texto`.
+    `con_mayusculas`: reconoce también el prefijo en nombres todo en mayúsculas (solo Procedimientos, 2 dic.).
     """
     temporales = tipos_de_temporales(limpio)
     casos, vistos, consultas = [], set(), []
@@ -128,7 +137,7 @@ def numero_comparado_con_texto(
                     if tipo not in _TIPOS_NUMERO:
                         continue  # el tipo real es texto (o fecha): la comparación está bien
                     certeza = True
-            if not certeza and not re.match(r"n[A-Z]", columna):
+            if not certeza and not _prefijo_numerico(columna, con_mayusculas):
                 continue
             clave = (expresion.lower(), tuple(valores))
             if clave in vistos:
@@ -137,7 +146,8 @@ def numero_comparado_con_texto(
             numeros = ", ".join(v.lstrip("N").strip("'") for v in valores)
             uno = len(valores) == 1
             valor = f"un valor de texto ({valores[0]})" if uno else f"valores de texto ({', '.join(valores)})"
-            ejemplo = f"{expresion} = {numeros}" if uno else f"{expresion} IN ({numeros})"
+            negado = "NOT " if re.search(r"\bNOT\s+IN\b", match.group(0), re.IGNORECASE) else ""
+            ejemplo = f"{expresion} = {numeros}" if uno and not negado else f"{expresion} {negado}IN ({numeros})"
             # Con certeza (temporal del script) se afirma el tipo, como en el texto de la usuaria; en una tabla
             # física solo se conoce el prefijo y no se afirma un tipo que no se verificó.
             if certeza:
