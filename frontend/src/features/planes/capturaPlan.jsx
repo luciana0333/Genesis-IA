@@ -371,7 +371,6 @@ export async function crearCapturaPlan({ grupos, archivo, regla, todos = false }
   if (!casos.length) throw new Error('No se encontró el operador en el diagrama.');
   const compacto = REGLAS_COMPACTAS.has(regla);
 
-  const variasConsultas = new Set(casos.flatMap((c) => c.consultas)).size > 1;
   const geometrias = new Map();
   const posicionesDe = (sentencia) => {
     if (!geometrias.has(sentencia.numero)) geometrias.set(sentencia.numero, calcularPosiciones(sentencia.nodos));
@@ -388,8 +387,12 @@ export async function crearCapturaPlan({ grupos, archivo, regla, todos = false }
   if (compacto) {
     // Table Scan (usuaria, 30 nov.: «más bonitas, centradas»): cada operador en su tarjeta blanca con sombra suave,
     // en filas de 4, y las filas centradas en la imagen. Si son varias consultas, cada tarjeta lleva la suya encima.
-    if (!variasConsultas) detalleConsultas = ` · Consulta ${consultas[0]}`;
-    const etiquetaAlto = variasConsultas ? 20 : 0;
+    // Las consultas van en la pestaña, junto al archivo, como en las demás observaciones («plan.sqlplan ·
+    // Consultas 1, 2 y 3»; usuaria, 3 dic.). Solo si las tarjetas tienen consultas distintas va cada una encima.
+    const porTarjeta = new Set(casos.map((c) => etiquetaConsultas(c.consultas)));
+    const enLaPestana = porTarjeta.size === 1;
+    if (enLaPestana) detalleConsultas = ` · ${[...porTarjeta][0]}`;
+    const etiquetaAlto = enLaPestana ? 0 : 20;
     const relleno = COMPACTO_RELLENO;
     const dibujados = casos.map(({ sentencia, nodo, consultas: suyas }) => {
       const { posiciones, ancho } = posicionesDe(sentencia);
@@ -410,7 +413,7 @@ export async function crearCapturaPlan({ grupos, archivo, regla, todos = false }
       let x = (anchoTotal - anchoFila(fila)) / 2;
       const y = ALTO_PESTANA + COMPACTO_MARGEN + numeroFila * (etiquetaAlto + altoTarjeta + SEPARACION);
       return fila.map(({ suyas, marcado, ancho }) => {
-        const etiqueta = variasConsultas
+        const etiqueta = !enLaPestana
           ? `<text x="${x + 2}" y="${y + 12}" font-size="${TAMANO}" font-weight="700" fill="#4a4a55">${etiquetaConsultas(suyas)}</text>`
           : '';
         tarjetas.push(`<rect x="${x}" y="${y + etiquetaAlto}" width="${ancho + relleno * 2}" height="${altoTarjeta}" rx="6"
