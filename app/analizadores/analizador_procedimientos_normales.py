@@ -377,10 +377,24 @@ def _tablas_que_actualiza(limpio: str) -> set:
     actualizadas = set()
     for inicio, fin, objetivo in _modificaciones(limpio):
         real = simple(objetivo)
+        sentencia = limpio[inicio:fin]
         for origen in re.finditer(rf"\b(?:FROM|JOIN)\s+({referencia})\s+(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?"
-                                  rf"([A-Za-z_]\w*)", limpio[inicio:fin], re.IGNORECASE):
+                                  rf"([A-Za-z_]\w*)", sentencia, re.IGNORECASE):
             if origen.group(2).lower() == simple(objetivo):
                 real = simple(origen.group(1))
+        # «UPDATE Y … JOIN (SELECT … FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE …) Y»: el alias es una subconsulta y el
+        # UPDATE modifica la tabla de su FROM (probado en su SQLEXPRESS; usuaria, 2 dic., PA_NET_CCEExtArchivoRecep).
+        for cierre in re.finditer(rf"\)\s*(?:AS\s+)?{re.escape(simple(objetivo))}\b", sentencia, re.IGNORECASE):
+            profundidad, apertura = 0, None
+            for indice in range(cierre.start(), -1, -1):
+                profundidad += {")": 1, "(": -1}.get(sentencia[indice], 0)
+                if profundidad == 0:
+                    apertura = indice
+                    break
+            interior = sentencia[apertura + 1:cierre.start()] if apertura is not None else ""
+            tabla = re.match(rf"\s*SELECT\b[\s\S]*?\bFROM\s+({referencia})", interior, re.IGNORECASE)
+            if tabla:
+                real = simple(tabla.group(1))
         actualizadas.add(real)
     for fusion in re.finditer(rf"(?<![\w@#$])MERGE(?:\s+INTO)?\s+({referencia})", limpio, re.IGNORECASE):
         actualizadas.add(simple(fusion.group(1)))
@@ -1964,7 +1978,8 @@ def _validar_numero_con_texto(texto: str, limpio: str) -> List[Hallazgo]:
     Medio si alguna es de una temporal del script (tipo confirmado); bajo si todas son por el prefijo n, con la
     consulta para validar el tipo real.
     """
-    observado = numero_comparado_con_texto(texto, limpio, lambda posicion: _linea(texto, posicion))
+    # Con nombres todo en mayúsculas (NPRDESTADO), como en los PA antiguos: para validar (usuaria, 2 dic.).
+    observado = numero_comparado_con_texto(texto, limpio, lambda posicion: _linea(texto, posicion), con_mayusculas=True)
     if not observado:
         return []
     posicion, mensaje, lineas, certeza, consulta = observado

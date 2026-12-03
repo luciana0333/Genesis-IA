@@ -347,6 +347,37 @@ def _trancount_mayor_a_1(h: Dict) -> Partes:
             "queda abierta, los cambios sin deshacer y el error real se pierde (quien llama recibe el error 266).")
 
 
+def _drop_temporal_inexistente(h: Dict) -> Partes:
+    """Usuaria, 2 dic.: «DROP TABLE IF EXISTS #TmpRegistros» cuando la temporal es #TmpRegistro (le falta/sobra la s)."""
+    # Sin IF EXISTS ni IF OBJECT_ID, el DROP de una tabla que no existe falla (error 3701, probado en su SQLEXPRESS).
+    # Texto de la usuaria (2 dic.) cuando hay una temporal con un nombre casi igual (#TmpRegistros → #TmpRegistro).
+    if h.get("parecida"):
+        return (f"Se identificó que se intenta eliminar la tabla temporal {h['tabla']}, pero esta no se crea ni se "
+                f"utiliza dentro del procedimiento; la tabla utilizada es {h['parecida']}.",
+                f"Se recomienda corregir el nombre a {h['parecida']}, ya que el DROP TABLE intenta eliminar una tabla "
+                f"temporal que no corresponde a la utilizada en el procedimiento.")
+    # Sin un nombre parecido, con el mismo estilo; sin IF EXISTS ni IF OBJECT_ID falla (error 3701, probado).
+    falla = " y, como no valida que exista, falla con el error 3701" if h.get("sin_validar") else ""
+    return (f"Se identificó que se intenta eliminar la tabla temporal {h['tabla']}, pero esta no se crea ni se utiliza "
+            f"dentro del procedimiento.",
+            f"Se recomienda validar el nombre de la tabla temporal o retirar el DROP TABLE, ya que intenta eliminar una "
+            f"tabla temporal que no se utiliza en el procedimiento{falla}.")
+
+
+def mensaje_drop_temporal_inexistente(hechos: List[Dict]) -> str:
+    """Una o varias temporales en un solo mensaje, con el estilo del texto de la usuaria (2 dic.)."""
+    unicos = list({h["tabla"].lower(): h for h in hechos}.values())
+    if len(unicos) == 1:
+        return " ".join(_drop_temporal_inexistente(unicos[0]))
+    tablas = [h["tabla"] for h in unicos]
+    lista = ", ".join(tablas[:-1]) + " y " + tablas[-1]
+    falla = (" y, como no se valida que existan, fallan con el error 3701"
+             if all(h.get("sin_validar") for h in unicos) else "")
+    return (f"Se identificó que se intenta eliminar las tablas temporales {lista}, pero estas no se crean ni se "
+            f"utilizan dentro del procedimiento. Se recomienda validar sus nombres o retirar esos DROP TABLE, ya que "
+            f"intentan eliminar tablas temporales que no se utilizan en el procedimiento{falla}.")
+
+
 def _que_hacer_pista_sin_with(pistas: List[str]) -> str:
     """Texto de la usuaria (1 dic.). Casi siempre es NOLOCK; si hay otra pista (ROWLOCK…) se nombra la que corresponde."""
     pista = pistas[0] if len(pistas) == 1 else "NOLOCK"
@@ -837,6 +868,7 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "ROLLBACK_SIN_VALIDAR": (Severidad.ALTO, _rollback),
     "ROLLBACK_CON_TRANCOUNT_MAYOR_A_1": (Severidad.ALTO, _trancount_mayor_a_1),
     "PISTA_SIN_WITH": (Severidad.BAJO, _pista_sin_with),
+    "DROP_TEMPORAL_INEXISTENTE": (Severidad.BAJO, _drop_temporal_inexistente),
     "TRANSACCION_SIN_TRY": (Severidad.ALTO, _transaccion_sin_try),
     "SQL_DINAMICO_CONCATENA_PARAMETRO": (Severidad.ALTO, _inyeccion),
     "XP_CMDSHELL": (Severidad.ALTO, _xp_cmdshell),

@@ -31,7 +31,10 @@ const cifra = (valor) => (valor == null ? null : Math.round(valor).toLocaleStrin
 function BloqueTabla({ tabla, regla, sentencias, archivo, onIrAlPlan }) {
   const {
     hayImagen, captura, visible, estado, alVer, alCopiar, alIrAlPlan,
-  } = useCapturaPlan({ hallazgo: { regla, nodos: tabla.nodos }, sentencias, archivo, onIrAlPlan });
+  } = useCapturaPlan({
+    // La imagen lleva la tabla una sola vez, con todas las consultas donde se recorre (usuaria, 2 dic.).
+    hallazgo: { regla, nodos: tabla.nodosImagen ?? tabla.nodos }, sentencias, archivo, onIrAlPlan,
+  });
   const tamano = cifra(tabla.filasTabla);
 
   return (

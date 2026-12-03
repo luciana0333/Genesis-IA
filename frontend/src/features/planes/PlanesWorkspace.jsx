@@ -286,7 +286,12 @@ export function PlanesWorkspace() {
                   onIrAlPlan: (destino) => setFoco({ ...destino, analisis }),
                 };
                 // Table Scan con su detalle por tabla: la ficha de la opción K (una imagen por tabla).
-                return hallazgo.tablas?.length ? <FichaTableScan {...comun} /> : <CapturaHallazgo {...comun} />;
+                // La clave es el plan: al pasar a otro plan del lote, la ficha se arma de nuevo y no se queda con la
+                // imagen del anterior (pasaba si la tabla se llamaba igual en los dos; usuaria, 2 dic.).
+                const clave = `${analisis?.archivo ?? ''}|${hallazgo.regla}`;
+                return hallazgo.tablas?.length
+                  ? <FichaTableScan key={clave} {...comun} />
+                  : <CapturaHallazgo key={clave} {...comun} />;
               }}
               textos={{
                 inicialTitulo: 'Listo para analizar tu plan',

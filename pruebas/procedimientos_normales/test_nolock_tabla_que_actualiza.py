@@ -5,6 +5,7 @@ existió (el depósito hizo ROLLBACK; el saldo real era 1,000). Un INSERT a una 
 dbo.Producto (cuentas con saldo) pasa de «agregar» (medio) a «evaluar» (bajo). Reportes no cambia: ahí todo lleva NOLOCK.
 """
 
+import re
 import unittest
 
 from app.analizadores.analizador_procedimientos_normales import verificar_procedimiento_normal
@@ -14,7 +15,9 @@ REGLAS_NOLOCK = {"NOLOCK_POR_EVALUAR", "CONSULTA_SIN_NOLOCK"}
 
 
 def _menciona(sql: str, tabla: str) -> bool:
-    return any(h.regla in REGLAS_NOLOCK and tabla in h.mensaje for h in verificar_procedimiento_normal(sql))
+    """La tabla aparece con su nombre exacto (CAP_CTS_SUELDOS no cuenta dentro de CAP_CTS_SUELDOS_HISTORIAL)."""
+    patron = re.compile(rf"(?<!\w){re.escape(tabla)}(?!\w)")
+    return any(h.regla in REGLAS_NOLOCK and patron.search(h.mensaje) for h in verificar_procedimiento_normal(sql))
 
 
 class NoSeSugiereEnLaTablaQueSeActualizaTest(unittest.TestCase):
@@ -42,6 +45,12 @@ class NoSeSugiereEnLaTablaQueSeActualizaTest(unittest.TestCase):
         "UPDATE TOP (1)": (
             "SELECT @n = nEstado FROM dbo.DocRec WHERE cNroDoc = @cDoc\n"
             "UPDATE TOP (1) dbo.DocRec SET nEstado = 2 WHERE cNroDoc = @cDoc", "DocRec"),
+        "UPDATE a través de una subconsulta con alias (PA_NET_CCEExtArchivoRecep)": (
+            "SELECT @cPersEmp = cPersEmp FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE cPersCod = @cPersCod\n"
+            "UPDATE Y SET Y.nMontoRem = X.nMontoRem\n"
+            "FROM (SELECT nIdSueldo, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS_HISTORIAL WHERE nId = @nHist) X\n"
+            "JOIN (SELECT nId, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE nId = @nSueldo) Y ON Y.nId = X.nIdSueldo",
+            "CAPTACIONES.CAP_CTS_SUELDOS"),
         "la tabla se lee en el JOIN de otro UPDATE": (
             "UPDATE PF SET PF.dUltCierreAnt = C.dUltCierre FROM dbo.CaptacPlazoFijo PF "
             "INNER JOIN dbo.Captaciones C ON C.cCtaCod = PF.cCtaCod WHERE C.cCtaCod = @cCtaCod\n"
@@ -65,6 +74,13 @@ class SeSigueSugiriendoTest(unittest.TestCase):
                "SELECT @c = A.cAgeDescripcion FROM dbo.Agencias A WHERE A.cAgeCod = '01'")
         self.assertTrue(_menciona(sql, "Agencias"))
         self.assertFalse(_menciona(sql, "Captaciones"))
+
+    def test_subconsulta_del_lado_que_no_se_actualiza_sigue_marcando(self):
+        # Se actualiza Y; la tabla de la subconsulta X (el historial) solo se lee.
+        sql = ("UPDATE Y SET Y.nMontoRem = X.nMontoRem\n"
+               "FROM (SELECT nIdSueldo, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS_HISTORIAL WHERE nId = @nHist) X\n"
+               "JOIN (SELECT nId, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE nId = @nSueldo) Y ON Y.nId = X.nIdSueldo")
+        self.assertTrue(_menciona(sql, "CAP_CTS_SUELDOS_HISTORIAL"))
 
     def test_tabla_solo_leida_junto_a_otras_actualizadas(self):
         sql = ("SELECT @n = nIdCampania FROM Captaciones.Campania WHERE nProducto = 233\n"

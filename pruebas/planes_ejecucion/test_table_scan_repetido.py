@@ -67,3 +67,35 @@ class TestTableScanRepetido(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTableScanImagenUnaTarjeta(unittest.TestCase):
+    """Imagen (usuaria, 2 dic.): la misma tabla va una sola vez, con todas las consultas donde se recorre encima.
+    El mensaje y la consulta elegida (la más costosa) no cambian; `nodosImagen` lleva todas las lecturas para la
+    etiqueta, primero las de la consulta elegida (la que se dibuja)."""
+
+    def test_en_varias_consultas_la_imagen_lleva_todas(self):
+        hallazgo = _table_scan(_consulta(_scan(1, "Agencias", 1, costo=0.301)),
+                               _consulta(_scan(1, "Agencias", 13, costo=0.386)),
+                               _consulta(_scan(1, "Agencias", 5, costo=0.2)))[0]
+        self.assertEqual(hallazgo.nodos, [{"consulta": 2, "nodo": "1"}])  # el mensaje no cambia
+        tabla = hallazgo.tablas[0]
+        self.assertEqual(tabla["consulta"], 2)
+        self.assertEqual(tabla["nodos"], [{"consulta": 2, "nodo": "1"}])
+        self.assertEqual(tabla["nodosImagen"], [{"consulta": 2, "nodo": "1"}, {"consulta": 1, "nodo": "1"},
+                                                {"consulta": 3, "nodo": "1"}])
+
+    def test_tres_veces_en_la_misma_consulta(self):
+        # Caso generado en SQLEXPRESS: SELECT … UNION ALL SELECT … UNION ALL SELECT … sobre una tabla sin PK (heap).
+        hallazgo = _table_scan(_consulta(_scan(1, "GenesisHeapTS", 5000, 5000) + _scan(2, "GenesisHeapTS", 5000, 5000)
+                                         + _scan(3, "GenesisHeapTS", 5000, 5000)))[0]
+        self.assertEqual(hallazgo.mensaje.split(":")[0],
+                         "Se identificaron 3 Table Scan dentro del procedimiento sobre la tabla [dbo].[GenesisHeapTS]")
+        self.assertEqual([n["consulta"] for n in hallazgo.tablas[0]["nodosImagen"]], [1, 1, 1])
+
+    def test_cada_tabla_con_las_suyas(self):
+        hallazgo = _table_scan(_consulta(_scan(1, "Agencias", 1) + _scan(2, "Monedas", 2)),
+                               _consulta(_scan(1, "Agencias", 13, costo=0.5)))[0]
+        por_tabla = {t["tabla"]: t["nodosImagen"] for t in hallazgo.tablas}
+        self.assertEqual(por_tabla["[dbo].[Agencias]"], [{"consulta": 2, "nodo": "1"}, {"consulta": 1, "nodo": "1"}])
+        self.assertEqual(por_tabla["[dbo].[Monedas]"], [{"consulta": 1, "nodo": "2"}])

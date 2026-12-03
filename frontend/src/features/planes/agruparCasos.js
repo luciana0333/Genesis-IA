@@ -15,8 +15,9 @@ export function claveConversion(textos) {
 }
 
 // Reglas cuya imagen muestra la misma tabla una sola vez, aunque se lea en varias consultas (usuaria, 25 nov.:
-// Producto en las consultas 38 y 119 de PA_CuentasOrden_Proc_EstadisticoCapitalMensual).
-const REGLAS_POR_TABLA = new Set(['LECTURA_COMPLETA_TABLA', 'LECTURA_RESIDUAL_ELEVADA']);
+// Producto en las consultas 38 y 119 de PA_CuentasOrden_Proc_EstadisticoCapitalMensual). El Table Scan también
+// (usuaria, 2 dic.): la misma tabla leída 3 veces daba 3 tarjetas iguales; ahora una, con sus consultas encima.
+const REGLAS_POR_TABLA = new Set(['LECTURA_COMPLETA_TABLA', 'LECTURA_RESIDUAL_ELEVADA', 'TABLE_SCAN_DETECTADO']);
 
 /**
  * casos: [{ sentencia, nodo }] en el orden del hallazgo.
@@ -52,6 +53,8 @@ export function agruparCasos(casos, regla) {
 
 /** «Consulta 12» / «Consultas 16 y 17» / «Consultas 3, 8 y 9». */
 export function etiquetaConsultas(consultas) {
-  if (consultas.length === 1) return `Consulta ${consultas[0]}`;
-  return `Consultas ${consultas.slice(0, -1).join(', ')} y ${consultas[consultas.length - 1]}`;
+  // En orden: la imagen del Table Scan dibuja primero la consulta más costosa, pero la etiqueta va de menor a mayor.
+  const ordenadas = [...consultas].sort((a, b) => a - b);
+  if (ordenadas.length === 1) return `Consulta ${ordenadas[0]}`;
+  return `Consultas ${ordenadas.slice(0, -1).join(', ')} y ${ordenadas[ordenadas.length - 1]}`;
 }

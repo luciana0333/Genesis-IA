@@ -180,6 +180,12 @@ def _table_scan(sentencias: List[Dict]) -> List[Hallazgo]:
 
     # Detalle por tabla para la ficha (opción K de la usuaria, 30 nov.): tamaño, recomendación y su imagen.
     tablas = [_detalle_tabla(tabla, consulta, nodos) for tabla, (consulta, nodos, _) in por_tabla.items()]
+    # La imagen muestra la tabla una sola vez, con todas las consultas donde se recorre encima («Consultas 1, 4 y 7»;
+    # usuaria, 2 dic.): aquí van todas sus lecturas, primero las de la consulta elegida (la que se dibuja).
+    for detalle in tablas:
+        consultas = por_consulta[detalle["tabla"]]
+        orden = [detalle["consulta"]] + sorted(c for c in consultas if c != detalle["consulta"])
+        detalle["nodosImagen"] = [{"consulta": c, "nodo": n["id"]} for c in orden for n in consultas[c]]
     tablas.sort(key=lambda t: -(t["filasTabla"] or 0))
     grandes = [t["tabla"] for t in tablas if t["grande"]]
 

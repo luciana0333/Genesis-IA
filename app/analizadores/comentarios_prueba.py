@@ -37,6 +37,9 @@ _LINEAS_DE_PRUEBA = [
     # «DECLARE», «DECLARE @a DATE = '...', @b INT = 1», «@a DATE = '...',», «, @b INT»
     re.compile(rf"(?:DECLARE\b\s*)?,?\s*(?:{_VARIABLE}(?:\s*,\s*{_VARIABLE})*)?\s*[,;]?", re.IGNORECASE),
     re.compile(rf"(?:SET|SELECT)\s+@\w+\s*=\s*{_VALOR}\s*[,;]?", re.IGNORECASE),
+    # Mostrar el resultado de la prueba: «Select @pMovNro» tras el EXEC … @pMovNro OUTPUT (usuaria, 2 dic.,
+    # PA_NET_CCEInsertaDeposito). Solo variables: con FROM, una columna o una función ya es código.
+    re.compile(r"SELECT\s+@\w+(?:\s*,\s*@\w+)*\s*[,;]?", re.IGNORECASE),
 ]
 _USE_O_GO = re.compile(r"(?:USE\s+\w+|GO)\s*;?", re.IGNORECASE)
 _EXEC = re.compile(rf"EXEC(?:UTE)?\s+(?:@\w+\s*=\s*)?((?:{_ID}\s*\.\s*){{0,2}}{_ID})", re.IGNORECASE)
