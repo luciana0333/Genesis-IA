@@ -151,22 +151,54 @@ describe('PanelHallazgos · «COLLATE no especificado en tabla temporal» como t
       .toBeInTheDocument();
     // Cada columna sin COLLATE es un caso: 5 columnas → «5 casos».
     expect(screen.getByText('5 casos')).toBeInTheDocument();
-    const filas = within(screen.getByRole('table')).getAllByRole('row').map((fila) => fila.textContent);
+    // Cada columna en su cajita (usuaria, 7 dic.).
+    const filas = within(screen.getByRole('table')).getAllByRole('row').map((fila) =>
+      [...fila.querySelectorAll('th, .tabla-procedimiento-nombre, .cajita-parametro')].map((celda) => celda.textContent));
     expect(filas).toEqual([
-      'TablaColumnas sin COLLATE',
-      '#CIERRECOVIDCCTACOD, cNombre',
-      '#RRC1CCTACOD, cReprogCov',
-      '@TcCod',
+      ['Tabla', 'Columnas sin COLLATE'],
+      ['#CIERRECOVID', 'CCTACOD', 'cNombre'],
+      ['#RRC1', 'CCTACOD', 'cReprogCov'],
+      ['@T', 'cCod'],
     ]);
   });
 
-  it('con menos de 3 tablas sigue como texto', () => {
+  it('desde 2 tablas también va en tabla, con su frase arriba (usuaria, 7 dic.)', () => {
+    // Como el backend con 2 tablas: «…en las tablas temporales #CTAS (…) y #RESULTADOS (…).»
+    const hallazgo = {
+      ...COLLATE([
+        ['#CTAS', ['CCTACOD', 'COPECOD', 'SMENSAJERETIRO', 'SMENSAJECANCELACION', 'SMENSAJECOMISION']],
+        ['#RESULTADOS', ['CUENTAAHORROS', 'OPERACION', 'MENSAJEOPERACION']],
+      ]),
+      mensaje: 'Se identificaron columnas de texto sin COLLATE en las tablas temporales #CTAS (CCTACOD, COPECOD, '
+        + 'SMENSAJERETIRO, SMENSAJECANCELACION, SMENSAJECOMISION) y #RESULTADOS (CUENTAAHORROS, OPERACION, '
+        + 'MENSAJEOPERACION). Se recomienda añadir el COLLATE correspondiente en las columnas de tipo texto de las '
+        + 'tablas temporales.',
+    };
+    const { container } = render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS} hallazgos={[hallazgo]} />);
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('Se identificaron columnas de texto sin COLLATE en las tablas temporales:')).toBeInTheDocument();
+    // La frase no repite las columnas: están en la tabla.
+    expect(container.querySelector('.finding-message').textContent).not.toContain('COPECOD');
+    // Más de 4 columnas: «+N más».
+    expect(screen.getByRole('button', { name: '+2 más' })).toBeInTheDocument();
+  });
+
+  it('una sola tabla con más de 3 columnas: en tabla', () => {
+    const hallazgo = {
+      ...COLLATE([['#T', ['cA', 'cB', 'cC', 'cD']]]),
+      mensaje: 'Las columnas de texto cA, cB, cC y cD de la tabla temporal #T no definen COLLATE. Se recomienda añadir '
+        + 'el COLLATE correspondiente en las columnas de tipo texto de las tablas temporales.',
+    };
+    render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS} hallazgos={[hallazgo]} />);
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('Se identificaron columnas de texto sin COLLATE en la tabla temporal:')).toBeInTheDocument();
+  });
+
+  it('una sola tabla con hasta 3 columnas: sigue como texto', () => {
     render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS} hallazgos={[COLLATE([
-      ['#A', ['cCod']], ['#B', ['cNombre']],
+      ['#A', ['cCod', 'cNombre']],
     ])]} />);
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    // Hasta 4 casos se muestran las líneas.
-    expect(screen.getByText('Líneas 1, 2')).toBeInTheDocument();
   });
 });
 
@@ -366,5 +398,39 @@ describe('PanelHallazgos · NOLOCK sin WITH (usuaria, 1 dic.)', () => {
       hallazgos={[SIN_WITH(['NETConciliaciones', 'NETLogTrx', 'Captaciones'])]} />);
     expect(container.querySelector('.lista-cajitas')).toBeNull();
     expect(container.textContent).toContain('NETConciliaciones, NETLogTrx y Captaciones');
+  });
+});
+
+describe('Comparación de columna numérica con texto en tabla (usuaria, 7 dic.)', () => {
+  const MENSAJE = 'Se identificaron las siguientes columnas numéricas comparadas con texto: NPRODUCTO, de tipo numérico '
+    + "según su prefijo, se compara con un valor de texto ('232'); INDICE, definida como INT, se compara con un valor de "
+    + "texto ('99'); INDICE, definida como INT, se compara con un valor de texto ('100'); dc.nEstado, de tipo numérico "
+    + "según su prefijo, se compara con un valor de texto ('4'). Se recomienda verificar el tipo de dato de cada columna "
+    + 'y realizar la comparación utilizando el mismo tipo: si la columna es numérica, se debe comparar con un valor '
+    + 'numérico, sin utilizar comillas.';
+
+  it('desde 4 comparaciones: Columna | Tipo | Se compara con, la misma columna en una fila', () => {
+    const { container } = render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS} hallazgos={[{
+      regla: 'COLUMNA_NUMERICA_CON_TEXTO', severidad: 'medio', linea: 3, mensaje: MENSAJE, lineas: [3, 5, 6, 8],
+      grupos: [
+        { nombre: 'NPRODUCTO', tipo: 'Numérico según su prefijo', valores: ["'232'"], lineas: [3] },
+        { nombre: 'INDICE', tipo: 'INT (#CTAS)', valores: ["'99'", "'100'"], lineas: [5, 6] },
+        { nombre: 'dc.nEstado', tipo: 'Numérico según su prefijo', valores: ["'4'"], lineas: [8] },
+      ],
+    }]} />);
+    const encabezados = [...container.querySelectorAll('.tabla-numero-texto th')].map((th) => th.textContent);
+    expect(encabezados).toEqual(['Columna', 'Tipo', 'Se compara con']);
+    const filas = [...container.querySelectorAll('.tabla-numero-texto tbody tr')].map((tr) => tr.textContent);
+    expect(filas).toEqual(['NPRODUCTONumérico según su prefijo232', 'INDICEINT (#CTAS)99100', 'dc.nEstadoNumérico según su prefijo4']);
+    expect(container.querySelector('.finding-list')).toBeNull();
+    expect(container.textContent).toContain('Qué hacer:');
+  });
+
+  it('sin grupos (menos de 4): la lista de siempre', () => {
+    const { container } = render(<PanelHallazgos titulo="Resultados" estado="listo" textos={TEXTOS} hallazgos={[{
+      regla: 'COLUMNA_NUMERICA_CON_TEXTO', severidad: 'bajo', linea: 3, mensaje: MENSAJE, lineas: [3, 5],
+    }]} />);
+    expect(container.querySelector('.tabla-numero-texto')).toBeNull();
+    expect(container.querySelector('.finding-list')).not.toBeNull();
   });
 });

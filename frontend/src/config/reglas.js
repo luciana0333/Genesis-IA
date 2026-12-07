@@ -142,6 +142,7 @@ export const NOMBRES_REGLAS = {
   TEMPORAL_SIN_CREAR_VALIDAR: 'Validar tabla temporal sin crear',
   SELECT_INTO_PROHIBIDO: 'Uso de SELECT INTO',
   SELECT_ESTRELLA_PROHIBIDO: 'Uso de SELECT *',
+  SELECT_ESTRELLA_EN_EXISTS: 'Reemplazar SELECT * por SELECT 1',
   IN_CON_UN_SOLO_VALOR: 'IN con un solo valor',
   CATALOGO_SISTEMA_PROHIBIDO: 'Consulta de metadatos del sistema',
   ESQUEMA_METADATOS_SISTEMA: 'Consulta de metadatos del sistema',

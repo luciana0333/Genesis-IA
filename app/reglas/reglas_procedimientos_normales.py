@@ -262,6 +262,14 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    "SELECT_ESTRELLA_EN_EXISTS": ReglaDiccionario(
+        codigo="SELECT_ESTRELLA_EN_EXISTS",
+        nombre="Reemplazar SELECT * por SELECT 1",
+        severidad="bajo",
+        descripcion="Dentro de un EXISTS se usa SELECT 1: solo se verifica si existen registros.",
+        alcance="procedimiento",
+        activo=True,
+    ),
     "CODIGO_SQL_COMENTADO": ReglaDiccionario(
         codigo="CODIGO_SQL_COMENTADO",
         nombre="Código comentado sin uso",

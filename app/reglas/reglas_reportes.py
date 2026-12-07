@@ -146,6 +146,14 @@ REGLAS_REPORTES = {
         alcance="reporte",
         activo=True,
     ),
+    "SELECT_ESTRELLA_EN_EXISTS": ReglaDiccionario(
+        codigo="SELECT_ESTRELLA_EN_EXISTS",
+        nombre="Reemplazar SELECT * por SELECT 1",
+        severidad="bajo",
+        descripcion="Dentro de un EXISTS se usa SELECT 1: solo se verifica si existen registros.",
+        alcance="reporte",
+        activo=True,
+    ),
     "IN_CON_UN_SOLO_VALOR": ReglaDiccionario(
         codigo="IN_CON_UN_SOLO_VALOR",
         nombre="IN con un solo valor",

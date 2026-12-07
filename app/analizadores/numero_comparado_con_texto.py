@@ -105,10 +105,17 @@ def _prefijo_numerico(columna: str, con_mayusculas: bool) -> bool:
     return con_mayusculas and len(columna) > 2 and columna.isupper() and columna.startswith("N")
 
 
+# Desde 4 comparaciones se muestran en una tabla Columna | Tipo | Se compara con (usuaria, 7 dic.).
+TABLA_DESDE = 4
+
+
 def numero_comparado_con_texto(
     texto: str, limpio: str, linea_de: Callable[[int], int], con_mayusculas: bool = False,
-) -> Optional[Tuple[int, str, List[int], bool, Optional[str]]]:
-    """(posición, mensaje, líneas, hay_certeza, consulta) con todas las comparaciones, o None.
+) -> Optional[Tuple[int, str, List[int], bool, Optional[str], Optional[List[Dict]]]]:
+    """(posición, mensaje, líneas, hay_certeza, consulta, filas) con todas las comparaciones, o None.
+
+    `filas` (desde TABLA_DESDE comparaciones; si no, None): una por columna y tipo, con sus valores y líneas, para la
+    tabla de la pantalla. La misma columna comparada con varios textos va en una sola fila ('99', '100').
 
     `limpio` vacía el contenido de los textos (mismas posiciones): el valor se lee de `texto`.
     `con_mayusculas`: reconoce también el prefijo en nombres todo en mayúsculas (solo Procedimientos, 2 dic.).
@@ -159,17 +166,29 @@ def numero_comparado_con_texto(
                 if tabla and not tabla.startswith(("#", "@")):
                     consultas.append(_consulta_tipo(tabla, columna))
             sin_comillas = f"con {'un valor numérico' if uno else 'valores numéricos'}, sin utilizar comillas"
-            casos.append((match.start(), hecho, certeza, f"{regla} {sin_comillas} (ej.: {ejemplo})."))
+            tipo_fila = f"{tipo} ({tabla})" if certeza else "Numérico según su prefijo"
+            casos.append((match.start(), hecho, certeza, f"{regla} {sin_comillas} (ej.: {ejemplo}).",
+                          expresion, tipo_fila, valores))
     if not casos:
         return None
     casos.sort()
     if len(casos) == 1:
-        _, hecho, _, que_hacer = casos[0]
+        _, hecho, _, que_hacer, *_ = casos[0]
         mensaje = (f"Se identificó que la columna {hecho}. Se recomienda verificar el tipo de dato de la columna y "
                    f"realizar la comparación utilizando el mismo tipo. {que_hacer}")
     else:
         mensaje = (f"Se identificaron las siguientes columnas numéricas comparadas con texto: "
-                   f"{'; '.join(hecho for _, hecho, _, _ in casos)}. {QUE_HACER_NUMERO_CON_TEXTO}")
+                   f"{'; '.join(caso[1] for caso in casos)}. {QUE_HACER_NUMERO_CON_TEXTO}")
     consulta = "\nUNION ALL\n".join(dict.fromkeys(consultas)) or None
+    filas = None
+    if len(casos) >= TABLA_DESDE:
+        por_columna: Dict[Tuple[str, str], Dict] = {}
+        for posicion, _, _, _, expresion, tipo_fila, valores in casos:
+            fila = por_columna.setdefault((expresion.lower(), tipo_fila), {
+                "nombre": expresion, "tipo": tipo_fila, "valores": [], "lineas": []})
+            fila["valores"].extend(v for v in valores if v not in fila["valores"])
+            if linea_de(posicion) not in fila["lineas"]:
+                fila["lineas"].append(linea_de(posicion))
+        filas = list(por_columna.values())
     return (casos[0][0], mensaje, sorted({linea_de(p) for p, *_ in casos}),
-            any(certeza for _, _, certeza, _ in casos), consulta)
+            any(caso[2] for caso in casos), consulta, filas)

@@ -14,6 +14,7 @@ from app.analizadores.variables_sin_uso import (
 )
 # Casos válidos compartidos con Reportes (una sola copia; usuaria, 1 dic.).
 from app.analizadores.excepciones_compartidas import (
+    en_tabla_para_descartar,
     raiserror_informativo as _raiserror_informativo, tablas_para_descartar as _tablas_para_descartar,
     va_a_columna_json as _va_a_columna_json,
 )
@@ -36,6 +37,7 @@ from app.analizadores.plantillas_agrupadas import PLANTILLA_COLLATE_DATABASE_DEF
 from app.analizadores.indice_forzado import indice_forzado_agrupado
 from app.analizadores.openxml import openxml_agrupado
 from app.analizadores.select_estrella import (
+    REGLA_EXISTS as REGLA_SELECT_EN_EXISTS, en_exists, mensaje_select_estrella_en_exists, select_estrella_en_exists,
     estrellas_tras_coma, marcar as marcar_select_estrella, unir_select_estrella,
 )
 from app.analizadores.left_like import condicion_de_left, left_reemplazable_por_like
@@ -369,36 +371,41 @@ def _tablas_que_actualiza(limpio: str) -> set:
     las filas pasadas de una tabla de registro (Mov, MovCap) con NOLOCK no cambia ningún saldo. Solo Procedimientos:
     los reportes solo leen y llevan NOLOCK en toda tabla física (usuaria, 1 dic.).
     """
+    actualizadas = {_objetivo_real(limpio[inicio:fin], objetivo) for inicio, fin, objetivo in _modificaciones(limpio)}
     referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
-
-    def simple(nombre: str) -> str:
-        return re.split(r"\s*\.\s*", _limpiar_nombre(nombre))[-1].strip("[]\"").lower()
-
-    actualizadas = set()
-    for inicio, fin, objetivo in _modificaciones(limpio):
-        real = simple(objetivo)
-        sentencia = limpio[inicio:fin]
-        for origen in re.finditer(rf"\b(?:FROM|JOIN)\s+({referencia})\s+(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?"
-                                  rf"([A-Za-z_]\w*)", sentencia, re.IGNORECASE):
-            if origen.group(2).lower() == simple(objetivo):
-                real = simple(origen.group(1))
-        # «UPDATE Y … JOIN (SELECT … FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE …) Y»: el alias es una subconsulta y el
-        # UPDATE modifica la tabla de su FROM (probado en su SQLEXPRESS; usuaria, 2 dic., PA_NET_CCEExtArchivoRecep).
-        for cierre in re.finditer(rf"\)\s*(?:AS\s+)?{re.escape(simple(objetivo))}\b", sentencia, re.IGNORECASE):
-            profundidad, apertura = 0, None
-            for indice in range(cierre.start(), -1, -1):
-                profundidad += {")": 1, "(": -1}.get(sentencia[indice], 0)
-                if profundidad == 0:
-                    apertura = indice
-                    break
-            interior = sentencia[apertura + 1:cierre.start()] if apertura is not None else ""
-            tabla = re.match(rf"\s*SELECT\b[\s\S]*?\bFROM\s+({referencia})", interior, re.IGNORECASE)
-            if tabla:
-                real = simple(tabla.group(1))
-        actualizadas.add(real)
     for fusion in re.finditer(rf"(?<![\w@#$])MERGE(?:\s+INTO)?\s+({referencia})", limpio, re.IGNORECASE):
-        actualizadas.add(simple(fusion.group(1)))
+        actualizadas.add(_nombre_simple(fusion.group(1)))
     return {tabla for tabla in actualizadas if not tabla.startswith(("#", "@"))}
+
+
+def _nombre_simple(nombre: str) -> str:
+    return re.split(r"\s*\.\s*", _limpiar_nombre(nombre))[-1].strip("[]\"").lower()
+
+
+def _objetivo_real(sentencia: str, objetivo: str) -> str:
+    """La tabla que modifica un UPDATE/DELETE, por su nombre simple: resuelve el alias en su propia sentencia
+    (UPDATE A … FROM dbo.CuentaSueldo A) y la tabla derivada (UPDATE Y … JOIN (SELECT … FROM T …) Y)."""
+    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    simple = _nombre_simple
+    real = simple(objetivo)
+    for origen in re.finditer(rf"\b(?:FROM|JOIN)\s+({referencia})\s+(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?"
+                              rf"([A-Za-z_]\w*)", sentencia, re.IGNORECASE):
+        if origen.group(2).lower() == simple(objetivo):
+            real = simple(origen.group(1))
+    # «UPDATE Y … JOIN (SELECT … FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE …) Y»: el alias es una subconsulta y el
+    # UPDATE modifica la tabla de su FROM (probado en su SQLEXPRESS; usuaria, 2 dic., PA_NET_CCEExtArchivoRecep).
+    for cierre in re.finditer(rf"\)\s*(?:AS\s+)?{re.escape(simple(objetivo))}\b", sentencia, re.IGNORECASE):
+        profundidad, apertura = 0, None
+        for indice in range(cierre.start(), -1, -1):
+            profundidad += {")": 1, "(": -1}.get(sentencia[indice], 0)
+            if profundidad == 0:
+                apertura = indice
+                break
+        interior = sentencia[apertura + 1:cierre.start()] if apertura is not None else ""
+        tabla = re.match(rf"\s*SELECT\b[\s\S]*?\bFROM\s+({referencia})", interior, re.IGNORECASE)
+        if tabla:
+            real = simple(tabla.group(1))
+    return real
 
 
 def _es_tabla_de_consulta(palabras: set) -> bool:
@@ -487,6 +494,11 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
     referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
     modificaciones = _modificaciones(limpio)
     actualizadas = _tablas_que_actualiza(limpio)
+    # UPDATE/DELETE de una tabla física: sus tablas del FROM/JOIN (y subconsultas) deciden qué filas y con qué valores
+    # se modifican; con NOLOCK se podría modificar según datos sin confirmar (usuaria, 7 dic., UpdMantenimientoCta_SP:
+    # «UPDATE B … FROM dbo.CaptaCPFProgresivo A JOIN dbo.CaptaPlan B»). Si modifica una temporal, es una lectura.
+    escrituras_fisicas = [(inicio, fin) for inicio, fin, objetivo in modificaciones
+                          if not _objetivo_real(limpio[inicio:fin], objetivo).startswith(("#", "@"))]
     ctes = _nombres_de_cte(limpio)
     # Sin @, # ni $ delante: @From o @Join son variables, no la palabra FROM o JOIN (usuaria, 17 nov.: en
     # «SELECT @From AS cFrom» se leía la tabla física «AS»).
@@ -506,6 +518,8 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
         alias = re.match(rf"\s+(?:AS\s+)?([A-Za-z_][\w$#]*)", limpio[match.end():])
         nombres = {tabla.lower(), (alias.group(1).lower() if alias else "")}
         if any(inicio <= match.start() < fin and objetivo in nombres for inicio, fin, objetivo in modificaciones):
+            continue
+        if any(inicio <= match.start() < fin for inicio, fin in escrituras_fisicas):
             continue
         # Tabla que este mismo procedimiento actualiza o borra (saldo, estado, correlativo): no se sugiere NOLOCK.
         if re.split(r"\s*\.\s*", tabla)[-1].strip("[]\"").lower() in actualizadas:
@@ -817,6 +831,8 @@ def _validar_sentencias(texto: str, limpio: str) -> List[Hallazgo]:
         r"(?:TOP\s*(?:\(\s*[\w@]+\s*\)|\d+)\s*(?:PERCENT\s+)?(?:WITH\s+TIES\s+)?)?\*"
     )
     for match in re.finditer(patron_estrella, limpio, re.IGNORECASE):
+        if en_exists(limpio, match.start()):
+            continue  # dentro de un EXISTS es otra observación, en bajo (usuaria, 7 dic.)
         tabla = _tabla_del_from(limpio, match.start())
         de = f" de {tabla}" if tabla else ""
         hallazgos.append(marcar_select_estrella(_hallazgo(
@@ -1111,6 +1127,19 @@ def _validar_collate_temporales(texto: str, limpio: str) -> List[Hallazgo]:
     posicion, mensaje, grupos, lineas = agrupado
     hallazgo = _hallazgo(texto, posicion, "TEMPORAL_TEXTO_SIN_COLLATE", mensaje)
     hallazgo.grupos, hallazgo.lineas = grupos, lineas
+    return [hallazgo]
+
+
+def _validar_select_estrella_en_exists(texto: str, limpio: str) -> List[Hallazgo]:
+    """«Reemplazar SELECT * por SELECT 1» (bajo; usuaria, 7 dic.): todos los EXISTS (SELECT * …) en una observación."""
+    casos = select_estrella_en_exists(limpio)
+    if not casos:
+        return []
+    hallazgo = _hallazgo(texto, casos[0][0], REGLA_SELECT_EN_EXISTS,
+                         mensaje_select_estrella_en_exists([(tabla, negado) for _, tabla, negado in casos]))
+    lineas = sorted({_linea(texto, posicion) for posicion, _, _ in casos})
+    if len(lineas) > 1:
+        hallazgo.lineas = lineas
     return [hallazgo]
 
 
@@ -1641,10 +1670,14 @@ def _validar_varchar_max(texto: str, limpio: str) -> List[Hallazgo]:
     # Una variable que no se usa ya sale en «Variable sin uso»: se elimina y no hace falta cambiarle el tamaño
     # (usuaria, 21 nov.: @cMensajeError salía dos veces).
     sin_uso = {variable.lower() for variable, _ in variables_sin_uso(limpio)}
+    descartes = _tablas_para_descartar(limpio)
     for match in re.finditer(r"\bN?VARCHAR\s*\(\s*MAX\s*\)", limpio, re.IGNORECASE):
         declarado = re.search(r"(@?[A-Za-z_]\w*)\s+(AS\s+)?$", limpio[:match.start()])
         nombre = declarado.group(1) if declarado and declarado.group(1).upper() not in {"AS", "CAST", "CONVERT"} else None
         if nombre and nombre.lower() in sin_uso:
+            continue
+        # Columna de una @T que solo descarta el resultado de un EXEC: nunca se lee (usuaria, 7 dic.).
+        if en_tabla_para_descartar(limpio, match.start(), descartes):
             continue
         # «CAST(a AS VARCHAR(MAX))» es una conversión, no la declaración de «a» (con AS solo se declaran variables).
         conversion = bool(nombre and declarado.group(2) and not nombre.startswith("@"))
@@ -1982,8 +2015,10 @@ def _validar_numero_con_texto(texto: str, limpio: str) -> List[Hallazgo]:
     observado = numero_comparado_con_texto(texto, limpio, lambda posicion: _linea(texto, posicion), con_mayusculas=True)
     if not observado:
         return []
-    posicion, mensaje, lineas, certeza, consulta = observado
+    posicion, mensaje, lineas, certeza, consulta, filas = observado
     hallazgo = _hallazgo(texto, posicion, "COLUMNA_NUMERICA_CON_TEXTO", mensaje)
+    if filas:
+        hallazgo.grupos = filas  # desde 4 comparaciones, tabla Columna | Tipo | Se compara con (usuaria, 7 dic.)
     if certeza:
         hallazgo.severidad = Severidad.MEDIO
     if len(lineas) > 1:
@@ -2074,6 +2109,34 @@ _INICIO_SENTENCIA = re.compile(
 )
 _VECES_MAXIMAS_MISMA_TABLA = 3
 
+# Valor fijo con el que se filtra una columna del alias: «T.nConsCod = 2001» o «2001 = T.nConsCod» (también un texto).
+_VALOR_FIJO = r"(-?\d+(?:\.\d+)?|N?'[^']*')"
+
+
+def _es_catalogo(texto: str, limpio: str, inicio: int, fin: int, alias: List[str]) -> bool:
+    """¿Cada JOIN a la misma tabla filtra la misma columna con un valor fijo distinto? Es un catálogo (Constante):
+    cada JOIN trae una descripción diferente (estado, tipo de cuenta, tasa, canal) y no hay resultado que reutilizar
+    (usuaria, 7 dic., dbo.Pa_CapGetDatosCuentaCTS: #CONSTANTE T, T1, T2, T3 con nConsCod 2001, 1008, 2002, 100322)."""
+    if not alias or any(not a for a in alias) or len({a.lower() for a in alias}) != len(alias):
+        return False
+    tramo = limpio[inicio:fin]
+    filtros: List[Dict[str, str]] = []
+    for nombre in alias:
+        propios: Dict[str, str] = {}
+        uno = re.escape(nombre)
+        patrones = (
+            rf"(?<![\w@#$.]){uno}\s*\.\s*\[?(\w+)\]?\s*=\s*{_VALOR_FIJO}",
+            rf"{_VALOR_FIJO}\s*=\s*{uno}\s*\.\s*\[?(\w+)\]?(?![\w$#])",
+        )
+        for numero, patron in enumerate(patrones):
+            for match in re.finditer(patron, tramo, re.IGNORECASE):
+                columna, valor = (match.group(1), match.span(2)) if numero == 0 else (match.group(2), match.span(1))
+                # El valor se lee del texto original: en «limpio» el contenido de los textos está vacío.
+                propios[columna.lower()] = texto[inicio + valor[0]:inicio + valor[1]].strip()
+        filtros.append(propios)
+    comunes = set.intersection(*(set(f) for f in filtros))
+    return any(len({f[columna] for f in filtros}) == len(filtros) for columna in comunes)
+
 
 def _validar_tabla_repetida(texto: str, limpio: str) -> List[Hallazgo]:
     """Una misma tabla unida con más de 3 JOIN dentro de una misma consulta (el FROM no se cuenta).
@@ -2091,15 +2154,21 @@ def _validar_tabla_repetida(texto: str, limpio: str) -> List[Hallazgo]:
     for inicio, fin in zip(cortes, cortes[1:]):
         accesos: Dict[str, List[int]] = {}
         nombres: Dict[str, str] = {}
+        alias_de: Dict[str, List[str]] = {}
         for match in re.finditer(rf"\bJOIN\s+({_REFERENCIA})(?![\w$#.\]])(?!\s*\()",
                                  limpio[inicio:fin], re.IGNORECASE):
             nombre = _limpiar_nombre(match.group(1))
             clave = nombre.split(".")[-1].strip("[]").lower()  # dbo.Cliente y [Cliente] son la misma
             accesos.setdefault(clave, []).append(inicio + match.start(1))
             nombres.setdefault(clave, nombre)
+            alias = re.match(r"\s*(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?(?!ON\b|WITH\b)([A-Za-z_]\w*)",
+                             limpio[inicio + match.end(1):fin], re.IGNORECASE)
+            alias_de.setdefault(clave, []).append(alias.group(1) if alias else "")
         for clave, posiciones in accesos.items():
             if len(posiciones) <= _VECES_MAXIMAS_MISMA_TABLA:
                 continue
+            if _es_catalogo(texto, limpio, inicio, fin, alias_de[clave]):
+                continue  # cada JOIN busca otra fila del catálogo (usuaria, 7 dic.)
             casos.append((posiciones[0], nombres[clave], sorted({_linea(texto, pos) for pos in posiciones}),
                           len(posiciones)))
     if not casos:
@@ -2300,6 +2369,7 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -
     hallazgos.extend(_validar_collate_openjson(texto_sql, limpio))
     hallazgos.extend(_validar_tipos_entre_temporales(texto_sql, limpio))
     hallazgos.extend(_validar_comentarios(texto_sql))
+    hallazgos.extend(_validar_select_estrella_en_exists(texto_sql, limpio))
     hallazgos.extend(_validar_variables(texto_sql, limpio))
     hallazgos.extend(_validar_variables_de_tabla(texto_sql, limpio))
     # «;;» (usuaria, 29 nov.): SQL Server lo acepta, pero ensucia el código; baja.
@@ -2307,7 +2377,7 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -
     if repetido:
         hallazgos.append(repetido)
     if es_del_motor:
-        hallazgos = [h for h in hallazgos if h.regla != "SELECT_ESTRELLA_PROHIBIDO"]
+        hallazgos = [h for h in hallazgos if h.regla not in {"SELECT_ESTRELLA_PROHIBIDO", REGLA_SELECT_EN_EXISTS}]
     # Las reglas desactivadas en el catálogo no se reportan.
     hallazgos = [h for h in hallazgos if REGLAS_PROCEDIMIENTOS_NORMALES[h.regla].activo]
     # Todos los SELECT * en una sola observación con el texto de la usuaria (7 nov.).

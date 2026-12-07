@@ -15,12 +15,13 @@ from app.analizadores.encabezado import (
     nombre_del_encabezado_distinto,
 )
 # Casos válidos compartidos con Procedimientos (una sola copia; usuaria, 1 dic.: «eso debería estar también en reporte»).
-from app.analizadores.excepciones_compartidas import raiserror_informativo, tablas_para_descartar, va_a_columna_json
+from app.analizadores.excepciones_compartidas import en_tabla_para_descartar, raiserror_informativo, tablas_para_descartar, va_a_columna_json
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
 from app.analizadores.agrupar_casos import Plantilla, accion_del_primero, agrupar_casos
 from app.analizadores.plantillas_agrupadas import PLANTILLA_COLLATE_DATABASE_DEFAULT, PLANTILLA_ESQUEMA_ENTRE_BASES
 from app.analizadores.indice_forzado import indice_forzado_agrupado
 from app.analizadores.select_estrella import (
+    REGLA_EXISTS as REGLA_SELECT_EN_EXISTS, en_exists, mensaje_select_estrella_en_exists, select_estrella_en_exists,
     estrellas_tras_coma, marcar as marcar_select_estrella, unir_select_estrella,
 )
 from app.analizadores.caracteres_danados import caracteres_danados
@@ -370,6 +371,18 @@ def _validar_hints_bloqueo(texto: str, sin_comentarios: str) -> List[Hallazgo]:
     return hallazgos
 
 
+def _validar_select_estrella_en_exists(texto: str, limpio: str) -> List[Hallazgo]:
+    """«Reemplazar SELECT * por SELECT 1» (bajo; usuaria, 7 dic.): todos los EXISTS (SELECT * …) en una observación."""
+    casos = select_estrella_en_exists(limpio)
+    if not casos:
+        return []
+    hallazgo = _hallazgo(texto, casos[0][0], REGLA_SELECT_EN_EXISTS,
+                         mensaje_select_estrella_en_exists([(tabla, negado) for _, tabla, negado in casos]))
+    if len(casos) > 1:
+        hallazgo.lineas = sorted({_linea(texto, posicion) for posicion, _, _ in casos})
+    return [hallazgo]
+
+
 def _validar_comentarios_codigo(texto: str) -> List[Hallazgo]:
     """«Código comentado sin uso»: una sola observación con sus líneas y el texto de la usuaria (8 nov.)."""
     agrupado = codigo_comentado_agrupado(texto, lambda posicion: _linea(texto, posicion))
@@ -450,6 +463,9 @@ def _validar_sentencias(texto: str, limpio: str) -> List[Hallazgo]:
             # SELECT * sobre sys.objects...: ya lo marca «Catálogo de sistema prohibido».
             if regla == "SELECT_ESTRELLA_PROHIBIDO" and "tabla" in match.re.groupindex and match.group("tabla") \
                     and re.match(_CATALOGOS_PROHIBIDOS, match.group("tabla"), re.IGNORECASE):
+                continue
+            # Dentro de un EXISTS es otra observación, en bajo: «Reemplazar SELECT * por SELECT 1» (usuaria, 7 dic.).
+            if regla == "SELECT_ESTRELLA_PROHIBIDO" and "tabla" in match.re.groupindex and en_exists(donde, match.start()):
                 continue
             # Si el patrón marca con "pos" el elemento que causa el hallazgo, la línea es la suya.
             posicion = match.start("pos") if "pos" in match.re.groupindex else match.start()
@@ -598,10 +614,14 @@ def _validar_varchar_max(texto: str, limpio: str) -> List[Hallazgo]:
     # Una variable que no se usa ya sale en «Variable sin uso»: se elimina y no hace falta cambiarle el tamaño
     # (usuaria, 21 nov.).
     sin_uso = {variable.lower() for variable, _ in variables_sin_uso(limpio)}
+    descartes = tablas_para_descartar(limpio)
     for match in re.finditer(r"\bN?VARCHAR\s*\(\s*MAX\s*\)", limpio, re.IGNORECASE):
         declarado = re.search(r"(@?[A-Za-z_]\w*)\s+(?:AS\s+)?$", limpio[:match.start()])
         nombre = declarado.group(1) if declarado and declarado.group(1).upper() not in {"AS", "CAST", "CONVERT"} else None
         if nombre and nombre.lower() in sin_uso:
+            continue
+        # Columna de una @T que solo descarta el resultado de un EXEC: nunca se lee (usuaria, 7 dic.).
+        if en_tabla_para_descartar(limpio, match.start(), descartes):
             continue
         if nombre:
             usos = re.finditer(rf"(?<![\w@]){re.escape(nombre)}\b", limpio, re.IGNORECASE)
@@ -878,8 +898,10 @@ def _validar_numero_con_texto(texto: str, limpio: str) -> List[Hallazgo]:
     observado = numero_comparado_con_texto(texto, limpio, lambda posicion: _linea(texto, posicion))
     if not observado:
         return []
-    posicion, mensaje, lineas, certeza, consulta = observado
+    posicion, mensaje, lineas, certeza, consulta, filas = observado
     hallazgo = _hallazgo(texto, posicion, "COLUMNA_NUMERICA_CON_TEXTO", mensaje)
+    if filas:
+        hallazgo.grupos = filas  # desde 4 comparaciones, tabla Columna | Tipo | Se compara con (usuaria, 7 dic.)
     if certeza:
         hallazgo.severidad = Severidad.MEDIO
     if len(lineas) > 1:
@@ -1407,6 +1429,7 @@ def verificar_reporte(texto_sql: str) -> List[Hallazgo]:
     hallazgos.extend(_validar_numero_con_texto(texto_sql, limpio))
     hallazgos.extend(_validar_hints_bloqueo(texto_sql, sin_comentarios))
     hallazgos.extend(_validar_comentarios_codigo(texto_sql))
+    hallazgos.extend(_validar_select_estrella_en_exists(texto_sql, limpio))
     hallazgos.extend(_validar_tablas_temporales(texto_sql, limpio))
     hallazgos.extend(_validar_temporales_sin_crear(texto_sql, limpio))
     hallazgos.extend(_validar_temporal_sin_uso(texto_sql, limpio))

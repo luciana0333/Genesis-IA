@@ -6,6 +6,7 @@ módulos: así una corrección de falso positivo llega a ambos.
 - raiserror_informativo: RAISERROR con severidad 0–10 es un mensaje de avance (WITH NOWAIT), no un error.
 - va_a_columna_json: la variable VARCHAR(MAX) se guarda en una columna JSON, XML o HTML.
 - tablas_para_descartar: @T que solo recibe el resultado de un EXEC (INSERT INTO @T EXEC sp_generamovnro …).
+- en_tabla_para_descartar: la posición está en la declaración de una de esas @T (su VARCHAR(MAX) no se observa).
 """
 
 import re
@@ -89,3 +90,19 @@ def tablas_para_descartar(limpio: str) -> frozenset:
     sp_generamovnro …; usuaria, 1 dic.): no es «sin uso» ni necesita COLLATE, porque nunca se lee ni se compara."""
     sin_uso = [variable for variable, _ in variables_de_tabla_sin_uso(limpio)]
     return frozenset(v.lower() for v in tablas_para_descartar_exec(limpio, sin_uso))
+
+
+def en_tabla_para_descartar(limpio: str, posicion: int, descartes: frozenset) -> bool:
+    """¿La posición está dentro de «DECLARE @T TABLE (…)» de una tabla que solo descarta el resultado de un EXEC?
+    Su VARCHAR(MAX) no se observa: nunca se lee, y un tamaño corto podría hacer fallar el INSERT … EXEC (usuaria,
+    7 dic., FP4 del 1 dic.: @Temp de sp_generamovnro en TIB.PA_Mov_Ins_RetiroCargoInmediataExt)."""
+    if not descartes:
+        return False
+    for declaracion in re.finditer(r"\bDECLARE\s+(@\w+)\s+(?:AS\s+)?TABLE\s*\(", limpio, re.IGNORECASE):
+        if declaracion.group(1).lower() not in descartes:
+            continue
+        inicio = declaracion.end() - 1
+        fin = inicio + len(_contenido_del_parentesis(limpio, inicio)) + 1
+        if inicio < posicion < fin:
+            return True
+    return False
