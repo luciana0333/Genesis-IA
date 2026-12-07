@@ -90,3 +90,54 @@ def estrellas_tras_coma(limpio: str) -> List[Tuple[int, str]]:
         nombre = re.sub(r"\s+", "", tabla.group(1)) if tabla else ""
         resultado.append((match.start(1), nombre))
     return resultado
+
+
+# --- SELECT * dentro de EXISTS (usuaria, 7 dic., Cheque.PA_GeneraAsientoChequeRebotadoCaptaciones_Ins) ----------
+# «IF NOT EXISTS (SELECT * FROM MovOpeVarias WHERE …)»: el EXISTS solo verifica si hay filas y no lee ninguna columna,
+# así que no es el SELECT * de siempre (alto). Va aparte, en bajo, recomendando SELECT 1. Procedimientos y Reportes.
+REGLA_EXISTS = "SELECT_ESTRELLA_EN_EXISTS"
+_ANTES_DEL_SELECT_EN_EXISTS = re.compile(r"\bEXISTS\s*(?:\(\s*)+$", re.IGNORECASE)
+_SELECT_ESTRELLA = re.compile(
+    r"\bSELECT\s+(?:ALL\s+|DISTINCT\s+)?(?:TOP\s*(?:\(\s*[\w@]+\s*\)|\d+)\s*(?:PERCENT\s+)?(?:WITH\s+TIES\s+)?)?\*",
+    re.IGNORECASE,
+)
+
+
+def en_exists(limpio: str, posicion: int) -> bool:
+    """¿El SELECT que empieza en `posicion` es el de un EXISTS / NOT EXISTS («EXISTS (SELECT * …»)?"""
+    return bool(_ANTES_DEL_SELECT_EN_EXISTS.search(limpio[max(0, posicion - 60):posicion]))
+
+
+def _sustantivo(tablas: List[str]) -> str:
+    if all(_es_temporal(t) for t in tablas):
+        return "la tabla temporal" if len(tablas) == 1 else "las tablas temporales"
+    return "la tabla" if len(tablas) == 1 else "las tablas"
+
+
+def mensaje_select_estrella_en_exists(casos: List[Tuple[str, bool]]) -> str:
+    """casos: [(tabla, es NOT EXISTS)] en orden. Texto de la usuaria (7 dic.)."""
+    tablas = list(dict.fromkeys(t for t, _ in casos if t))
+    sobre = f" sobre {_sustantivo(tablas)} {_enumerar(tablas)}" if tablas else ""
+    tabla, negado = casos[0]
+    ejemplo = f"IF {'NOT ' if negado else ''}EXISTS (SELECT 1 FROM {tabla or 'Tabla'} WHERE …)"
+    porque = ("ya que el EXISTS solo verifica si existen registros y no utiliza las columnas consultadas; de esta "
+              "forma se mantiene la buena práctica de evitar el uso de SELECT *.")
+    if len(casos) == 1:
+        return (f"Se identificó el uso de SELECT * dentro de un EXISTS{sobre}. Se recomienda reemplazar SELECT * por "
+                f"SELECT 1 (ej.: {ejemplo}), {porque}")
+    return (f"Se identificaron {len(casos)} usos de SELECT * dentro de EXISTS{sobre}. Se recomienda reemplazar "
+            f"SELECT * por SELECT 1 en cada EXISTS (ej.: {ejemplo}), {porque}")
+
+
+def select_estrella_en_exists(limpio: str) -> List[Tuple[int, str, bool]]:
+    """[(posición del SELECT, tabla del FROM, es NOT EXISTS)] de cada SELECT * de un EXISTS."""
+    resultado = []
+    for match in _SELECT_ESTRELLA.finditer(limpio):
+        if not en_exists(limpio, match.start()):
+            continue
+        tabla = _TABLA_DEL_FROM.search(limpio, match.end())
+        nombre = re.sub(r"\s+", "", tabla.group(1)) if tabla else ""
+        negado = bool(re.search(r"\bNOT\s+EXISTS\s*(?:\(\s*)+$", limpio[max(0, match.start() - 60):match.start()],
+                                re.IGNORECASE))
+        resultado.append((match.start(), nombre.replace("[", "").replace("]", ""), negado))
+    return resultado

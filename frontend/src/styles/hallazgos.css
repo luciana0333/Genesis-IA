@@ -1730,3 +1730,7 @@
 .renombrar-columnas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.78rem; }
 .renombrar-columnas .cajitas-parametros { flex-basis: 100%; margin-top: 2px; }
 .renombrar-columnas .cajita-parametro code { background: none; padding: 0; color: inherit; font-weight: 500; }
+
+/* «Comparación de columna numérica con texto» en tabla (usuaria, 7 dic.): los valores comparados, uno al lado del otro. */
+.tabla-numero-texto-valores { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tabla-numero-texto-valores .finding-token { margin: 0; }

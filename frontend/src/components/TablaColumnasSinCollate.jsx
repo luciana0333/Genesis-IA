@@ -12,13 +12,37 @@ const TITULO_DE_COLUMNAS = {
 };
 
 /** Reglas que pasan a tabla con menos grupos (por defecto, desde 3). */
-const GRUPOS_PARA_TABLA = { VALIDAR_DOCUMENTACION_ALTER: 2, DOCUMENTACION_EXISTENTE_EN_ALTER: 2 };
+const GRUPOS_PARA_TABLA = {
+  VALIDAR_DOCUMENTACION_ALTER: 2, DOCUMENTACION_EXISTENTE_EN_ALTER: 2,
+  // COLLATE: desde 2 tablas temporales (usuaria, 7 dic.: «son 2 pero con muchas columnas y se ve muy junto»).
+  TEMPORAL_TEXTO_SIN_COLLATE: 2,
+};
+
+/** COLLATE en una sola tabla con más de 3 columnas: también en tabla (usuaria, 7 dic.). */
+const COLUMNAS_PARA_TABLA = 4;
+
+/** ¿Las columnas sin COLLATE van en cajitas (Tabla | Columnas sin COLLATE, con «+N más»)? */
+export const esCollateEnCajitas = (hallazgo) => hallazgo.regla === 'TEMPORAL_TEXTO_SIN_COLLATE';
+
+/** Frase sobre la tabla de COLLATE (el mensaje nombra cada columna; en la tabla ya están). */
+export function introCollate(grupos) {
+  const nombres = grupos.map((grupo) => grupo.nombre);
+  const variables = nombres.every((nombre) => nombre.startsWith('@'));
+  const temporales = nombres.every((nombre) => nombre.startsWith('#'));
+  const una = nombres.length === 1;
+  const donde = variables ? (una ? 'la variable de tabla' : 'las variables de tabla')
+    : temporales ? (una ? 'la tabla temporal' : 'las tablas temporales')
+      : 'las tablas temporales y variables de tabla';
+  return `Se identificaron columnas de texto sin COLLATE en ${donde}:`;
+}
 
 /** ¿Esta observación se muestra como tabla (Tabla | Columnas)? Desde 3 tablas, en las reglas de arriba; o cuando el
  * backend ya decidió la tabla (más de 3 casos, con el título de su segunda columna; usuaria, 21 nov.). */
 export const collateEnTabla = (hallazgo) => Boolean(hallazgo.grupos?.[0]?.tituloDetalle)
   || (Boolean(TITULO_DE_COLUMNAS[hallazgo.regla])
-    && (hallazgo.grupos?.length ?? 0) >= (GRUPOS_PARA_TABLA[hallazgo.regla] ?? TABLAS_PARA_VER_EN_TABLA));
+    && (hallazgo.grupos?.length ?? 0) >= (GRUPOS_PARA_TABLA[hallazgo.regla] ?? TABLAS_PARA_VER_EN_TABLA))
+  || (esCollateEnCajitas(hallazgo) && hallazgo.grupos?.length === 1
+    && (hallazgo.grupos[0].etiquetas?.length ?? 0) >= COLUMNAS_PARA_TABLA);
 
 export const tituloDeColumnas = (regla) => TITULO_DE_COLUMNAS[regla] ?? 'Columnas';
 
@@ -192,7 +216,7 @@ function TablaRenombrar({ grupos, filaActiva, encabezado }) {
  * «Validar documentación existente» (ALTER, usuaria 20 nov.): con un procedimiento, Situación | Elementos; con
  * varios, Procedimiento | Situación | Elementos (el procedimiento se escribe una vez para sus filas).
  */
-export function TablaColumnasSinCollate({ grupos, filaActiva = null, tituloColumnas = 'Columnas sin COLLATE' }) {
+export function TablaColumnasSinCollate({ grupos, filaActiva = null, tituloColumnas = 'Columnas sin COLLATE', enCajitas = false }) {
   // La primera columna dice qué es cada fila («Tabla», «Procedimiento», «Situación»), según los grupos.
   const tituloFilas = grupos[0]?.tipo ?? 'Tabla';
   const porSituacion = tituloFilas === 'Situación';
@@ -214,7 +238,7 @@ export function TablaColumnasSinCollate({ grupos, filaActiva = null, tituloColum
   if (ENCABEZADO_APILADO[tituloElementos]) {
     return <TablaRenombrar grupos={grupos} filaActiva={filaActiva} encabezado={ENCABEZADO_APILADO[tituloElementos]} />;
   }
-  if (grupos.every((grupo) => grupo.enCajitas)) {
+  if (enCajitas || grupos.every((grupo) => grupo.enCajitas)) {
     return <TablaConCajitas grupos={grupos} filaActiva={filaActiva} tituloFilas={tituloFilas} tituloElementos={tituloElementos} />;
   }
   return (

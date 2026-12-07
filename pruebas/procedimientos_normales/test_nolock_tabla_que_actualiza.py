@@ -75,12 +75,13 @@ class SeSigueSugiriendoTest(unittest.TestCase):
         self.assertTrue(_menciona(sql, "Agencias"))
         self.assertFalse(_menciona(sql, "Captaciones"))
 
-    def test_subconsulta_del_lado_que_no_se_actualiza_sigue_marcando(self):
-        # Se actualiza Y; la tabla de la subconsulta X (el historial) solo se lee.
+    def test_subconsulta_del_lado_que_no_se_actualiza_ya_no_se_marca(self):
+        # Se actualiza Y con el monto que sale de X (el historial). Desde el 7 dic. (usuaria, UpdMantenimientoCta_SP)
+        # las tablas que acompañan a un UPDATE/DELETE de una tabla física no llevan NOLOCK: deciden qué se graba.
         sql = ("UPDATE Y SET Y.nMontoRem = X.nMontoRem\n"
                "FROM (SELECT nIdSueldo, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS_HISTORIAL WHERE nId = @nHist) X\n"
                "JOIN (SELECT nId, nMontoRem FROM CAPTACIONES.CAP_CTS_SUELDOS WHERE nId = @nSueldo) Y ON Y.nId = X.nIdSueldo")
-        self.assertTrue(_menciona(sql, "CAP_CTS_SUELDOS_HISTORIAL"))
+        self.assertFalse(_menciona(sql, "CAP_CTS_SUELDOS_HISTORIAL"))
 
     def test_tabla_solo_leida_junto_a_otras_actualizadas(self):
         sql = ("SELECT @n = nIdCampania FROM Captaciones.Campania WHERE nProducto = 233\n"

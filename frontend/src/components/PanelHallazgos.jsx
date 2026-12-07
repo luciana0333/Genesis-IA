@@ -4,7 +4,10 @@ import { etiquetaDeGrupos } from '../utils/recorrido';
 import { tokenizarSql } from '../utils/resaltadoSql';
 import { contarPorSeveridad, desglosarGrupo, normalizarSeveridad, ordenarHallazgos, separarMensaje } from '../utils/hallazgos';
 import { TablaTiposColumnas } from './TablaTiposColumnas';
-import { TablaColumnasSinCollate, collateEnTabla, tituloDeColumnas } from './TablaColumnasSinCollate';
+import {
+  TablaColumnasSinCollate, collateEnTabla, esCollateEnCajitas, introCollate, tituloDeColumnas,
+} from './TablaColumnasSinCollate';
+import { TablaNumeroConTexto, esTablaNumeroConTexto } from './TablaNumeroConTexto';
 
 // Observaciones que se muestran en cajitas (solo los nombres), desde cuántos casos: NOLOCK desde 3 (opción A, 8 nov.);
 // «Validar tabla temporal sin crear» con más de 3 (opción A, 21 nov.).
@@ -168,10 +171,14 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
 
   // «COLLATE no especificado en tabla temporal» desde 3 tablas: Tabla | Columnas sin COLLATE.
   const tablaCollate = !tablaTipos && collateEnTabla(hallazgo);
-  const enTabla = tablaTipos || tablaCollate;
+  // «Comparación de columna numérica con texto» desde 4: Columna | Tipo | Se compara con (usuaria, 7 dic.).
+  const tablaNumero = esTablaNumeroConTexto(hallazgo);
+  const enTabla = tablaTipos || tablaCollate || tablaNumero;
   // Si el texto no presenta la lista («…las siguientes…:»), sobre la tabla va su primera oración: el detalle ya está
   // en la tabla (ALTER, «Validar documentación existente»; texto de la usuaria, 20 nov.).
-  const introTabla = enTabla && !intro ? (problema.match(/^[\s\S]*?[.?](?=\s+[A-ZÁÉÍÓÚÑ¿(]|$)/)?.[0] ?? problema) : null;
+  // COLLATE en tabla con 1 o 2 tablas (el mensaje nombra cada columna): su propia frase (usuaria, 7 dic.).
+  const introTabla = tablaCollate && esCollateEnCajitas(hallazgo) && !intro ? introCollate(hallazgo.grupos)
+    : enTabla && !intro ? (problema.match(/^[\s\S]*?[.?](?=\s+[A-ZÁÉÍÓÚÑ¿(]|$)/)?.[0] ?? problema) : null;
   // Tablas sin NOLOCK desde 3: cada tabla en su cajita, una al lado de otra (opción A de la usuaria, 8 nov.).
   // Table Scan de Planes con una fila por tabla: su ficha (escala, tabla e imágenes) reemplaza el texto.
   const fichaPropia = Boolean(hallazgo.tablas?.length);
@@ -192,15 +199,20 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
       <div className="finding-body">
         {/* Con su propia ficha (Table Scan con su detalle por tabla), el texto lo arma esa ficha. */}
         {!fichaPropia && (<>
-        {(intro || introTabla) && <p className="finding-message">{intro || introTabla}</p>}
+        {(intro || introTabla) && (
+          <p className="finding-message">{intro || introTabla}</p>
+        )}
         {enTabla ? (
-          tablaTipos
+          tablaNumero
+            ? <TablaNumeroConTexto grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
+            : tablaTipos
             ? <TablaTiposColumnas grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
             : (
               <TablaColumnasSinCollate
                 grupos={hallazgo.grupos}
                 filaActiva={vinetaActiva}
                 tituloColumnas={tituloDeColumnas(hallazgo.regla)}
+                enCajitas={esCollateEnCajitas(hallazgo)}
               />
             )
         ) : enCajitas ? (
