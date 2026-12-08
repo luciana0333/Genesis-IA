@@ -20,7 +20,10 @@ public static class GenesisRevisor
         arbol.Accept(identidades);
         var soloEsNulo = new GenesisBuscaSoloEsNulo();
         arbol.Accept(soloEsNulo);
+        var unicas = new GenesisBuscaColumnasUnicas();
+        arbol.Accept(unicas);
         var visitante = new GenesisVisitante();
+        visitante.ColumnasUnicas = unicas.Unicas();
         visitante.SoloEsNulo = soloEsNulo;
         visitante.NombresCte = ctes.Nombres;
         visitante.TemporalesDefinidas = identidades.Definidas;
@@ -246,6 +249,108 @@ public class GenesisBuscaIdentidad : TSqlFragmentVisitor
     }
 }
 
+// Columnas de una temporal o variable de tabla que no se repiten por cómo se crean en el mismo script: IDENTITY,
+// PRIMARY KEY o UNIQUE de una sola columna, y ROW_NUMBER() sin PARTITION BY (o IDENTITY()) en un SELECT … INTO.
+// «SELECT TOP 1 … FROM #T WHERE nId = @i» trae siempre una sola fila: el TOP sin ORDER BY no se marca (usuaria, 7 dic.,
+// RRHH.FluRh_EnvioAlertasAdendas_SP: #tabTemp.nId IDENTITY, #inmediato.id_tabla de ROW_NUMBER).
+public class GenesisBuscaColumnasUnicas : TSqlFragmentVisitor
+{
+    private readonly Dictionary<string, HashSet<string>> porCreacion = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+    // De ROW_NUMBER: dejan de ser únicas si la tabla recibe otro INSERT.
+    private readonly Dictionary<string, HashSet<string>> porNumeracion = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> conInsert = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> conIdentityInsert = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    // Columnas que algún UPDATE cambia (por nombre, en cualquier tabla): ya no se puede asegurar que no se repitan.
+    private readonly HashSet<string> actualizadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    private static string Nombre(SchemaObjectName nombre)
+    {
+        return nombre == null ? "" : string.Join(".", nombre.Identifiers.Select(i => i.Value));
+    }
+
+    private static bool EsTemporal(string tabla) { return tabla.StartsWith("#") || tabla.StartsWith("@"); }
+
+    private static void Anotar(Dictionary<string, HashSet<string>> mapa, string tabla, string columna)
+    {
+        HashSet<string> columnas;
+        if (!mapa.TryGetValue(tabla, out columnas)) mapa[tabla] = columnas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        columnas.Add(columna);
+    }
+
+    private void DeLaDefinicion(string tabla, TableDefinition definicion)
+    {
+        if (definicion == null || !EsTemporal(tabla)) return;
+        foreach (var columna in definicion.ColumnDefinitions)
+        {
+            bool unica = columna.IdentityOptions != null
+                || columna.Constraints.Any(c => c is UniqueConstraintDefinition);
+            if (unica) Anotar(porCreacion, tabla, columna.ColumnIdentifier.Value);
+        }
+        foreach (var restriccion in definicion.TableConstraints.OfType<UniqueConstraintDefinition>())
+            if (restriccion.Columns.Count == 1 && restriccion.Columns[0].Column.MultiPartIdentifier != null)
+                Anotar(porCreacion, tabla, restriccion.Columns[0].Column.MultiPartIdentifier.Identifiers.Last().Value);
+    }
+
+    public override void Visit(CreateTableStatement tabla) { DeLaDefinicion(Nombre(tabla.SchemaObjectName), tabla.Definition); }
+
+    public override void Visit(DeclareTableVariableBody tabla)
+    {
+        if (tabla.VariableName != null) DeLaDefinicion(tabla.VariableName.Value, tabla.Definition);
+    }
+
+    public override void Visit(SelectStatement sentencia)
+    {
+        if (sentencia.Into == null) return;
+        string tabla = Nombre(sentencia.Into);
+        var consulta = sentencia.QueryExpression as QuerySpecification;
+        if (!EsTemporal(tabla) || consulta == null) return;
+        foreach (var elemento in consulta.SelectElements.OfType<SelectScalarExpression>())
+        {
+            if (elemento.ColumnName == null) continue;
+            var expresion = elemento.Expression;
+            while (expresion is ParenthesisExpression) expresion = ((ParenthesisExpression)expresion).Expression;
+            var funcion = expresion as FunctionCall;
+            bool numeracion = funcion != null && funcion.OverClause != null
+                && string.Equals(funcion.FunctionName.Value, "ROW_NUMBER", StringComparison.OrdinalIgnoreCase)
+                && funcion.OverClause.Partitions.Count == 0;
+            if (numeracion) Anotar(porNumeracion, tabla, elemento.ColumnName.Value);
+            else if (expresion is IdentityFunctionCall) Anotar(porCreacion, tabla, elemento.ColumnName.Value);
+        }
+    }
+
+    public override void Visit(InsertSpecification insercion)
+    {
+        var destino = insercion.Target as NamedTableReference;
+        if (destino != null) conInsert.Add(Nombre(destino.SchemaObject));
+        var variable = insercion.Target as VariableTableReference;
+        if (variable != null) conInsert.Add(variable.Variable.Name);
+    }
+
+    public override void Visit(SetIdentityInsertStatement identidad)
+    {
+        if (identidad.IsOn) conIdentityInsert.Add(Nombre(identidad.Table));
+    }
+
+    public override void Visit(UpdateSpecification actualizacion)
+    {
+        foreach (var asignacion in actualizacion.SetClauses.OfType<AssignmentSetClause>())
+            if (asignacion.Column != null && asignacion.Column.MultiPartIdentifier != null)
+                actualizadas.Add(asignacion.Column.MultiPartIdentifier.Identifiers.Last().Value);
+    }
+
+    public Dictionary<string, HashSet<string>> Unicas()
+    {
+        var resultado = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var par in porCreacion)
+            if (!conIdentityInsert.Contains(par.Key))
+                foreach (var columna in par.Value) if (!actualizadas.Contains(columna)) Anotar(resultado, par.Key, columna);
+        foreach (var par in porNumeracion)
+            if (!conInsert.Contains(par.Key))
+                foreach (var columna in par.Value) if (!actualizadas.Contains(columna)) Anotar(resultado, par.Key, columna);
+        return resultado;
+    }
+}
+
 public class GenesisBuscaFuncionIdentity : TSqlFragmentVisitor
 {
     public bool Encontrada;
@@ -368,6 +473,11 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private int profundidadWhile, profundidadCondicion, profundidadCase, profundidadExists, profundidadTry,
                 profundidadCatch, profundidadGuarda, profundidadAnidamiento;
     private readonly Stack<Dictionary<string, string>> tablasDelFrom = new Stack<Dictionary<string, string>>();
+    // El WHERE u ON que se está recorriendo (el más interno): LIKE '%…' no se marca si la misma columna ya se filtra
+    // por su inicio en ese filtro (usuaria, 7 dic.).
+    private readonly Stack<BooleanExpression> condicionesActuales = new Stack<BooleanExpression>();
+    // Temporal -> columnas que no se repiten (IDENTITY, PK/UNIQUE de una columna, ROW_NUMBER sin PARTITION BY).
+    public Dictionary<string, HashSet<string>> ColumnasUnicas = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
     private readonly Stack<HashSet<string>> opcionalesDelFrom = new Stack<HashSet<string>>();
     // ISNULL sobre columnas: columnas NOT NULL de las temporales del script (tabla -> columna -> línea) y de dónde
     // se llena cada columna de una temporal (tabla -> columna -> tabla física y columna de origen).
@@ -799,6 +909,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         {
             escrituras.Add(new KeyValuePair<string, int>(nombre, elemento.StartOffset + elemento.FragmentLength));
             RevisarTextoLargo(declaracion, elemento.Value, elemento.StartLine);
+            if (parametro == null) RevisarDatoCortado(declaracion, elemento.Value, elemento.StartLine, null);
             RevisarConcatenacion(elemento.Value, nombre);
         }
     }
@@ -812,6 +923,33 @@ public class GenesisVisitante : TSqlFragmentVisitor
         else
             declaraciones[nombre] = new GenesisDeclaracion { Nombre = nombre, Posicion = tabla.StartOffset, Linea = tabla.StartLine, EsTabla = true };
         RevisarDefinicion(nombre, tabla.Definition);
+        if (tabla.Definition != null && !columnasDeVariablesTabla.ContainsKey(nombre))
+        {
+            var columnas = new Dictionary<string, GenesisDeclaracion>(StringComparer.OrdinalIgnoreCase);
+            foreach (var columna in tabla.Definition.ColumnDefinitions)
+            {
+                if (columna.ColumnIdentifier == null || columna.DataType == null) continue;
+                var tipo = new GenesisDeclaracion { Nombre = "la columna " + columna.ColumnIdentifier.Value + " de " + nombre };
+                TipoDe(columna.DataType, tipo);
+                columnas[columna.ColumnIdentifier.Value] = tipo;
+            }
+            columnasDeVariablesTabla[nombre] = columnas;
+        }
+    }
+
+    // Columnas (con su tipo) de cada DECLARE @T TABLE (…), para «Dato cortado» (usuaria, 7 dic.).
+    private readonly Dictionary<string, Dictionary<string, GenesisDeclaracion>> columnasDeVariablesTabla =
+        new Dictionary<string, Dictionary<string, GenesisDeclaracion>>(StringComparer.OrdinalIgnoreCase);
+
+    // Columnas de la variable tabla si es el único origen del FROM (SELECT … FROM @T [alias]).
+    private Dictionary<string, GenesisDeclaracion> ColumnasDeVariableTabla(QuerySpecification consulta)
+    {
+        if (consulta == null || consulta.FromClause == null || consulta.FromClause.TableReferences.Count != 1) return null;
+        var tabla = consulta.FromClause.TableReferences[0] as VariableTableReference;
+        Dictionary<string, GenesisDeclaracion> columnas;
+        if (tabla == null || tabla.Variable == null || !columnasDeVariablesTabla.TryGetValue(tabla.Variable.Name, out columnas))
+            return null;
+        return columnas;
     }
 
     private void Asigna(VariableReference variable, TSqlFragment hasta, AssignmentKind tipo)
@@ -827,7 +965,11 @@ public class GenesisVisitante : TSqlFragmentVisitor
         Asigna(asignacion.Variable, asignacion, asignacion.AssignmentKind);
         if (asignacion.Variable == null || asignacion.Expression == null) return;
         var declaracion = Declarada(asignacion.Variable.Name, asignacion.StartOffset);
-        if (asignacion.AssignmentKind == AssignmentKind.Equals) RevisarTextoLargo(declaracion, asignacion.Expression, asignacion.StartLine);
+        if (asignacion.AssignmentKind == AssignmentKind.Equals)
+        {
+            RevisarTextoLargo(declaracion, asignacion.Expression, asignacion.StartLine);
+            RevisarDatoCortado(declaracion, asignacion.Expression, asignacion.StartLine, null);
+        }
         RevisarConcatenacion(asignacion.Expression, asignacion.Variable.Name);
     }
 
@@ -882,6 +1024,156 @@ public class GenesisVisitante : TSqlFragmentVisitor
     {
         var variable = expresion.Expressions.Count > 0 ? SinParentesis(expresion.Expressions[0]) as VariableReference : null;
         if (variable != null) lecturasNulas.Add(variable.StartOffset);
+    }
+
+    // --- Texto unido a un número sin convertir (usuaria, 7 dic., dbo.PA_constante_Upd_MantenimientoCatalogoBCRP) ------
+    // «'dbo.PA_…: ' + ERROR_LINE() + ERROR_MESSAGE()»: SQL Server convierte el texto a número y la sentencia falla
+    // (probado en SQLEXPRESS). Con un texto fijo es seguro; con una variable de texto depende de su contenido (validar).
+    private static readonly HashSet<string> FuncionesNumericas = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "ERROR_LINE", "ERROR_NUMBER", "ERROR_SEVERITY", "ERROR_STATE", "LEN", "DATALENGTH", "CHARINDEX", "PATINDEX",
+          "SCOPE_IDENTITY", "YEAR", "MONTH", "DAY", "DATEPART", "DATEDIFF" };
+    private static readonly HashSet<string> GlobalesNumericas = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "@@ROWCOUNT", "@@ERROR", "@@TRANCOUNT", "@@IDENTITY", "@@FETCH_STATUS", "@@SPID", "@@NESTLEVEL" };
+
+    // "texto" (seguro que no es un número), "textoVariable" (texto de contenido desconocido), "numero" o "".
+    private string ClaseDeValor(ScalarExpression valor)
+    {
+        valor = SinParentesis(valor);
+        var texto = valor as StringLiteral;
+        if (texto != null)
+        {
+            decimal numero;
+            // '' y '10' no fallan (SQL Server los suma): no se marcan.
+            if (texto.Value.Trim().Length == 0 || decimal.TryParse(texto.Value.Trim(), System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out numero)) return "";
+            return "texto";
+        }
+        if (valor is IntegerLiteral || valor is NumericLiteral || valor is MoneyLiteral || valor is RealLiteral) return "numero";
+        var global = valor as GlobalVariableExpression;
+        if (global != null) return GlobalesNumericas.Contains(global.Name) ? "numero" : "";
+        var variable = valor as VariableReference;
+        if (variable != null)
+        {
+            var declaracion = Declarada(variable.Name, variable.StartOffset);
+            if (declaracion == null || declaracion.EsTabla) return "";
+            if (TiposNumero.Contains(declaracion.Familia) || string.Equals(declaracion.Familia, "bit", StringComparison.OrdinalIgnoreCase)) return "numero";
+            return TiposTexto.Contains(declaracion.Familia) ? "textoVariable" : "";
+        }
+        var funcion = valor as FunctionCall;
+        if (funcion != null && funcion.CallTarget == null)
+        {
+            if (FuncionesNumericas.Contains(funcion.FunctionName.Value)) return "numero";
+            return string.Equals(funcion.FunctionName.Value, "ERROR_MESSAGE", StringComparison.OrdinalIgnoreCase) ? "texto" : "";
+        }
+        DataTypeReference tipo = valor is CastCall ? ((CastCall)valor).DataType : valor is ConvertCall ? ((ConvertCall)valor).DataType : null;
+        if (tipo != null)
+        {
+            var convertido = new GenesisDeclaracion();
+            TipoDe(tipo, convertido);
+            if (TiposNumero.Contains(convertido.Familia)) return "numero";
+            return TiposTexto.Contains(convertido.Familia) ? "textoVariable" : "";
+        }
+        var suma = valor as BinaryExpression;
+        if (suma != null && suma.BinaryExpressionType == BinaryExpressionType.Add)
+        {
+            string primera = ClaseDeValor(suma.FirstExpression), segunda = ClaseDeValor(suma.SecondExpression);
+            if (primera == "numero" && segunda == "numero") return "numero";
+            if (primera.StartsWith("texto") && segunda.StartsWith("texto"))
+                return primera == "texto" || segunda == "texto" ? "texto" : "textoVariable";
+        }
+        return "";  // mezcla (ya se marcó más adentro) o desconocido
+    }
+
+    private void RevisarTextoMasNumero(BinaryExpression suma)
+    {
+        string primera = ClaseDeValor(suma.FirstExpression), segunda = ClaseDeValor(suma.SecondExpression);
+        ScalarExpression texto = null, numero = null;
+        string clase = null;
+        if (primera.StartsWith("texto") && segunda == "numero") { texto = suma.FirstExpression; numero = suma.SecondExpression; clase = primera; }
+        else if (segunda.StartsWith("texto") && primera == "numero") { texto = suma.SecondExpression; numero = suma.FirstExpression; clase = segunda; }
+        if (texto == null) return;
+        Agregar(clase == "texto" ? "TEXTO_MAS_NUMERO" : "TEXTO_MAS_NUMERO_VALIDAR", suma.StartLine,
+                "texto", Texto(SinParentesis(texto)), "numero", Texto(SinParentesis(numero)));
+    }
+
+    // --- Dato que se corta al guardarse en una variable más chica (usuaria, 7 dic., dbo.PA_IncidentesBCRP_Ins_Incidente)
+    // «cCorreoElec VARCHAR(200) '$.cCorreoElec'» de OPENJSON en @cCorreoResponsable VARCHAR(40): SQL Server lo corta sin
+    // error (probado en SQLEXPRESS). Solo con los dos tamaños escritos en el script: otra variable o parámetro, una
+    // columna del WITH de OPENJSON o un .value('…', 'VARCHAR(n)') de XML. Validar: no se sabe si el dato real lo supera.
+    private static readonly Regex TipoDeTextoEnXml = new Regex(@"^\s*(n?varchar|n?char)\s*\(\s*(\d+|max)\s*\)\s*$", RegexOptions.IgnoreCase);
+
+    private static string NombreDelTipo(GenesisDeclaracion tipo)
+    {
+        return tipo.Familia.ToUpperInvariant() + "(" + (tipo.Largo == -1 ? "MAX" : tipo.Largo.ToString()) + ")";
+    }
+
+    private void RevisarDatoCortado(GenesisDeclaracion destino, ScalarExpression valor, int linea,
+                                    Dictionary<string, GenesisDeclaracion> columnasJson)
+    {
+        if (destino == null || destino.EsTabla || !TiposTexto.Contains(destino.Familia) || destino.Largo <= 0) return;
+        var origen = SinParentesis(valor);
+        // SET @v = (SELECT col FROM @T WHERE …): el dato es la columna de la variable tabla (usuaria, 7 dic.,
+        // dbo.PA_IncidentesBCRP_Sel_TextoPlano: nConsEquivalente VARCHAR(4000) en @cCodigoTipoRol VARCHAR(3)).
+        var subconsulta = origen as ScalarSubquery;
+        if (subconsulta != null)
+        {
+            var consulta = subconsulta.QueryExpression as QuerySpecification;
+            var columnasTabla = ColumnasDeVariableTabla(consulta);
+            if (columnasTabla == null || consulta.SelectElements.Count != 1) return;
+            var elemento = consulta.SelectElements[0] as SelectScalarExpression;
+            if (elemento == null) return;
+            origen = SinParentesis(elemento.Expression);
+            columnasJson = columnasTabla;
+        }
+        GenesisDeclaracion tipoOrigen = null;
+        string nombre = null;
+        var variable = origen as VariableReference;
+        if (variable != null)
+        {
+            tipoOrigen = Declarada(variable.Name, variable.StartOffset);
+            nombre = variable.Name;
+            if (tipoOrigen != null && tipoOrigen.EsTabla) tipoOrigen = null;
+        }
+        var columna = origen as ColumnReferenceExpression;
+        if (columna != null && columnasJson != null && columna.MultiPartIdentifier != null
+            && columnasJson.TryGetValue(columna.MultiPartIdentifier.Identifiers.Last().Value, out tipoOrigen))
+            nombre = string.IsNullOrEmpty(tipoOrigen.Nombre) ? columna.MultiPartIdentifier.Identifiers.Last().Value : tipoOrigen.Nombre;
+        var funcion = origen as FunctionCall;
+        if (funcion != null && funcion.CallTarget != null && funcion.Parameters.Count == 2
+            && string.Equals(funcion.FunctionName.Value, "value", StringComparison.OrdinalIgnoreCase))
+        {
+            var tipoXml = SinParentesis(funcion.Parameters[1]) as StringLiteral;
+            var ruta = SinParentesis(funcion.Parameters[0]) as StringLiteral;
+            var partes = tipoXml != null ? TipoDeTextoEnXml.Match(tipoXml.Value) : Match.Empty;
+            if (partes.Success)
+            {
+                tipoOrigen = new GenesisDeclaracion { Familia = partes.Groups[1].Value.ToLowerInvariant() };
+                tipoOrigen.Largo = string.Equals(partes.Groups[2].Value, "max", StringComparison.OrdinalIgnoreCase)
+                    ? -1 : int.Parse(partes.Groups[2].Value);
+                nombre = ruta != null ? "el valor '" + ruta.Value + "' del XML" : "el valor del XML";
+            }
+        }
+        if (tipoOrigen == null || !TiposTexto.Contains(tipoOrigen.Familia)) return;
+        if (tipoOrigen.Largo == -1 || tipoOrigen.Largo > destino.Largo)
+            Agregar("DATO_CORTADO_EN_VARIABLE", linea, "origen", nombre, "tipoOrigen", NombreDelTipo(tipoOrigen),
+                    "variable", destino.Nombre, "tipoVariable", NombreDelTipo(destino), "largo", destino.Largo);
+    }
+
+    // Columnas del WITH de un OPENJSON del FROM, con su tipo.
+    private static Dictionary<string, GenesisDeclaracion> ColumnasDeOpenJson(QuerySpecification consulta)
+    {
+        if (consulta.FromClause == null) return null;
+        Dictionary<string, GenesisDeclaracion> columnas = null;
+        foreach (var json in consulta.FromClause.TableReferences.OfType<OpenJsonTableReference>())
+            foreach (var item in json.SchemaDeclarationItems)
+            {
+                if (item.ColumnDefinition == null || item.ColumnDefinition.ColumnIdentifier == null) continue;
+                var tipo = new GenesisDeclaracion();
+                TipoDe(item.ColumnDefinition.DataType, tipo);
+                if (columnas == null) columnas = new Dictionary<string, GenesisDeclaracion>(StringComparer.OrdinalIgnoreCase);
+                columnas[item.ColumnDefinition.ColumnIdentifier.Value] = tipo;
+            }
+        return columnas;
     }
 
     // --- Texto más largo que la variable / ISNULL que corta -------------------------------------------
@@ -1215,12 +1507,18 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void Visit(QuerySpecification consulta)
     {
         var elementos = consulta.SelectElements;
+        var columnasJson = ColumnasDeOpenJson(consulta) ?? ColumnasDeVariableTabla(consulta);
+        foreach (var asignacion in elementos.OfType<SelectSetVariable>())
+            if (asignacion.AssignmentKind == AssignmentKind.Equals && asignacion.Variable != null)
+                RevisarDatoCortado(Declarada(asignacion.Variable.Name, asignacion.StartOffset), asignacion.Expression,
+                                   asignacion.StartLine, columnasJson);
         bool soloAsignaciones = elementos.Count > 0 && elementos.All(e => e is SelectSetVariable);
         bool todoAgregado = elementos.Count > 0 && elementos.All(e => EsElementoAgregado(e));
 
         // SELECT @x = col FROM T sin WHERE, TOP ni agregado: si trae varias filas, @x queda con cualquiera.
         if (soloAsignaciones && consulta.FromClause != null && consulta.WhereClause == null && consulta.TopRowFilter == null
-            && consulta.GroupByClause == null && !todoAgregado && !DeUnaTemporalDeUnaFila(consulta))
+            && consulta.GroupByClause == null && !todoAgregado && !DeUnaTemporalDeUnaFila(consulta)
+            && !DeUnJsonOXmlDeEntrada(consulta))
         {
             var asignaciones = elementos.Cast<SelectSetVariable>().ToList();
             bool acumula = asignaciones.Any(a => a.AssignmentKind != AssignmentKind.Equals
@@ -1250,7 +1548,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         }
         if (consulta.TopRowFilter != null && consulta.OrderByClause == null && consulta.FromClause != null
             && profundidadExists == 0 && !todoAgregado && !consulta.TopRowFilter.WithTies && !soloVerificaExistencia
-            && !TopDeTodasLasFilas(consulta.TopRowFilter))
+            && !TopDeTodasLasFilas(consulta.TopRowFilter) && !FiltraPorColumnaUnica(consulta))
             Agregar("TOP_SIN_ORDER_BY", consulta.TopRowFilter.StartLine, "top", Texto(consulta.TopRowFilter));
 
         // DISTINCT con JOIN: puede estar ocultando filas repetidas por una condición incompleta.
@@ -1538,7 +1836,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
         if (buscador.Linea > 0) Agregar("AGREGADO_EN_WHERE", buscador.Linea);
         RevisarOrEntreColumnas(donde.SearchCondition);
         profundidadCondicion++;
+        condicionesActuales.Push(donde.SearchCondition);
         base.ExplicitVisit(donde);
+        condicionesActuales.Pop();
         profundidadCondicion--;
     }
 
@@ -1548,8 +1848,139 @@ public class GenesisVisitante : TSqlFragmentVisitor
         union.SecondTableReference.Accept(this);
         if (union.SearchCondition == null) return;
         profundidadCondicion++;
+        condicionesActuales.Push(union.SearchCondition);
         union.SearchCondition.Accept(this);
+        condicionesActuales.Pop();
         profundidadCondicion--;
+    }
+
+    // Filtros unidos con AND al nivel más alto del WHERE/ON: valen para todas las filas que se leen.
+    private static IEnumerable<BooleanExpression> CondicionesConAnd(BooleanExpression condicion)
+    {
+        var expresion = SinParentesis(condicion);
+        var binaria = expresion as BooleanBinaryExpression;
+        if (binaria != null && binaria.BinaryExpressionType == BooleanBinaryExpressionType.And)
+        {
+            foreach (var parte in CondicionesConAnd(binaria.FirstExpression)) yield return parte;
+            foreach (var parte in CondicionesConAnd(binaria.SecondExpression)) yield return parte;
+        }
+        else if (expresion != null) yield return expresion;
+    }
+
+    private bool MismaColumna(ScalarExpression expresion, ColumnReferenceExpression columna)
+    {
+        var otra = SinParentesis(expresion) as ColumnReferenceExpression;
+        if (otra == null || otra.MultiPartIdentifier == null || columna.MultiPartIdentifier == null) return false;
+        var nombreOtra = otra.MultiPartIdentifier.Identifiers.Last().Value;
+        var nombre = columna.MultiPartIdentifier.Identifiers.Last().Value;
+        return string.Equals(nombreOtra, nombre, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(TablaDe(otra) ?? "", TablaDe(columna) ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Valor que no es una columna (texto, número, variable, cálculo con ellos): con él se puede buscar en el índice.
+    private static bool EsValorDeBusqueda(ScalarExpression expresion)
+    {
+        var valor = SinParentesis(expresion);
+        if (valor is Literal || valor is VariableReference || valor is GlobalVariableExpression) return true;
+        var binaria = valor as BinaryExpression;
+        if (binaria != null) return EsValorDeBusqueda(binaria.FirstExpression) && EsValorDeBusqueda(binaria.SecondExpression);
+        var funcion = valor as FunctionCall;
+        if (funcion != null) return funcion.Parameters.All(EsValorDeBusqueda);
+        return false;
+    }
+
+    // El patrón empieza con algo fijo: 'ABC%' o @cPeriodo + '%' (no '%…', '_…' ni una variable sola, que puede traer %).
+    private static bool PatronConInicioFijo(ScalarExpression patron)
+    {
+        var valor = SinParentesis(patron);
+        var binaria = valor as BinaryExpression;
+        if (binaria != null && binaria.BinaryExpressionType == BinaryExpressionType.Add)
+        {
+            var primero = SinParentesis(binaria.FirstExpression);
+            while (primero is BinaryExpression && ((BinaryExpression)primero).BinaryExpressionType == BinaryExpressionType.Add)
+                primero = SinParentesis(((BinaryExpression)primero).FirstExpression);
+            var textoInicial = primero as StringLiteral;
+            if (textoInicial != null) return textoInicial.Value.Length > 0 && textoInicial.Value[0] != '%' && textoInicial.Value[0] != '_';
+            return primero is VariableReference && EsValorDeBusqueda(binaria);
+        }
+        var texto = valor as StringLiteral;
+        return texto != null && texto.Value.Length > 0 && texto.Value[0] != '%' && texto.Value[0] != '_' && texto.Value[0] != '[';
+    }
+
+    // «FROM #T WHERE nId = @i» (una sola tabla), con nId una columna que no se repite en #T: una sola fila.
+    private bool FiltraPorColumnaUnica(QuerySpecification consulta)
+    {
+        if (consulta.WhereClause == null || consulta.WhereClause.SearchCondition == null
+            || consulta.FromClause == null || consulta.FromClause.TableReferences.Count != 1) return false;
+        string tabla = null, alias = null;
+        var nombrada = consulta.FromClause.TableReferences[0] as NamedTableReference;
+        if (nombrada != null)
+        {
+            tabla = Nombre(nombrada.SchemaObject);
+            alias = nombrada.Alias != null ? nombrada.Alias.Value : null;
+        }
+        var variable = consulta.FromClause.TableReferences[0] as VariableTableReference;
+        if (variable != null)
+        {
+            tabla = variable.Variable.Name;
+            alias = variable.Alias != null ? variable.Alias.Value : null;
+        }
+        HashSet<string> unicas;
+        if (tabla == null || !ColumnasUnicas.TryGetValue(tabla, out unicas)) return false;
+        Func<ScalarExpression, bool> esUnica = expresion =>
+        {
+            var columna = SinParentesis(expresion) as ColumnReferenceExpression;
+            if (columna == null || columna.MultiPartIdentifier == null) return false;
+            var partes = columna.MultiPartIdentifier.Identifiers;
+            if (!unicas.Contains(partes.Last().Value)) return false;
+            if (partes.Count == 1) return true;
+            string calificador = partes[partes.Count - 2].Value;
+            return string.Equals(calificador, alias ?? tabla, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(calificador, tabla, StringComparison.OrdinalIgnoreCase);
+        };
+        // El otro lado no es una columna de la misma tabla (un valor, una variable o una columna de la consulta de afuera).
+        Func<ScalarExpression, bool> deAfuera = expresion =>
+        {
+            if (EsValorDeBusqueda(expresion)) return true;
+            var columna = SinParentesis(expresion) as ColumnReferenceExpression;
+            if (columna == null || columna.MultiPartIdentifier == null || columna.MultiPartIdentifier.Identifiers.Count < 2) return false;
+            var partes = columna.MultiPartIdentifier.Identifiers;
+            string calificador = partes[partes.Count - 2].Value;
+            return !string.Equals(calificador, alias ?? tabla, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(calificador, tabla, StringComparison.OrdinalIgnoreCase);
+        };
+        foreach (var parte in CondicionesConAnd(consulta.WhereClause.SearchCondition))
+        {
+            var comparacion = parte as BooleanComparisonExpression;
+            if (comparacion == null || comparacion.ComparisonType != BooleanComparisonType.Equals) continue;
+            if ((esUnica(comparacion.FirstExpression) && deAfuera(comparacion.SecondExpression))
+                || (esUnica(comparacion.SecondExpression) && deAfuera(comparacion.FirstExpression)))
+                return true;
+        }
+        return false;
+    }
+
+    private bool SeBuscaPorSuInicio(BooleanExpression condicion, ColumnReferenceExpression columna)
+    {
+        foreach (var parte in CondicionesConAnd(condicion))
+        {
+            var like = parte as LikePredicate;
+            if (like != null && !like.NotDefined && MismaColumna(like.FirstExpression, columna)
+                && PatronConInicioFijo(like.SecondExpression))
+                return true;
+            var comparacion = parte as BooleanComparisonExpression;
+            if (comparacion != null && comparacion.ComparisonType != BooleanComparisonType.NotEqualToBrackets
+                && comparacion.ComparisonType != BooleanComparisonType.NotEqualToExclamation
+                && ((MismaColumna(comparacion.FirstExpression, columna) && EsValorDeBusqueda(comparacion.SecondExpression))
+                    || (MismaColumna(comparacion.SecondExpression, columna) && EsValorDeBusqueda(comparacion.FirstExpression))))
+                return true;
+            var entre = parte as BooleanTernaryExpression;
+            if (entre != null && entre.TernaryExpressionType == BooleanTernaryExpressionType.Between
+                && MismaColumna(entre.FirstExpression, columna)
+                && EsValorDeBusqueda(entre.SecondExpression) && EsValorDeBusqueda(entre.ThirdExpression))
+                return true;
+        }
+        return false;
     }
 
     private void RevisarOrEntreColumnas(BooleanExpression condicion)
@@ -1793,8 +2224,20 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void Visit(InPredicate predicado)
     {
-        if (predicado.NotDefined && predicado.Subquery != null)
+        // STRING_SPLIT nunca devuelve NULL (con NULL no devuelve filas): ahí NOT IN no tiene el riesgo del NULL
+        // (usuaria, 7 dic.: FluCredAprb_InsDatos_SP).
+        if (predicado.NotDefined && predicado.Subquery != null && !SoloDeStringSplit(predicado.Subquery.QueryExpression))
             Agregar("NOT_IN_SUBCONSULTA", predicado.StartLine, "expresion", Texto(predicado.Expression));
+    }
+
+    private static bool SoloDeStringSplit(QueryExpression consulta)
+    {
+        while (consulta is QueryParenthesisExpression) consulta = ((QueryParenthesisExpression)consulta).QueryExpression;
+        var especificacion = consulta as QuerySpecification;
+        if (especificacion == null || especificacion.FromClause == null
+            || especificacion.FromClause.TableReferences.Count != 1) return false;
+        var funcion = especificacion.FromClause.TableReferences[0] as GlobalFunctionTableReference;
+        return funcion != null && string.Equals(funcion.Name.Value, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase);
     }
 
     public override void Visit(LikePredicate predicado)
@@ -1803,8 +2246,13 @@ public class GenesisVisitante : TSqlFragmentVisitor
         var patron = SinParentesis(predicado.SecondExpression) as StringLiteral;
         // Solo en un filtro (WHERE u ON): en el SELECT (CASE WHEN cMovDesc LIKE '%covid%') no hay índice que perder
         // (usuaria, 25 nov.).
+        // Si en el mismo filtro (con AND) la columna ya se busca por su inicio (M.cMovNro LIKE @cPeriodo + '%', =, >=,
+        // BETWEEN), SQL Server usa el índice con ese filtro y el '%…' solo revisa esas filas: no se recorre toda la tabla
+        // (usuaria, 7 dic., CONTABILIDAD.PA_AsientoDNHistorico_Sel_LibroCajaMovimientoEfectivo; probado: 52 lecturas
+        // contra 1094 sin el periodo).
         if (columna != null && patron != null && patron.Value.StartsWith("%") && profundidadCondicion > 0
-            && !NoEsFisica(TablaDe(columna)))
+            && !NoEsFisica(TablaDe(columna))
+            && !(condicionesActuales.Count > 0 && SeBuscaPorSuInicio(condicionesActuales.Peek(), columna)))
             Agregar("LIKE_COMODIN_INICIO", predicado.StartLine, "columna", Texto(columna), "patron", patron.Value);
         // LEFT(M.cMovNro, 8) LIKE @cAnio + @cMes + '%': igual a M.cMovNro LIKE ..., que sí usa el índice.
         // ScriptDom lee LEFT(...) como LeftFunctionCall (LEFT también es palabra reservada: LEFT JOIN).
@@ -1892,6 +2340,19 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private readonly HashSet<string> temporalesDeUnaFila = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     // SELECT @x = … FROM #T, donde #T es una temporal que se sabe de una sola fila.
+    // «SELECT @c = CodigoEntidad, … FROM OPENJSON(@cJsonDatos) WITH (…)»: lee el JSON (o XML) que recibe el propio
+    // procedimiento, no una tabla (usuaria, 7 dic., dbo.PA_IncidentesBCRP_Ins_Incidente); también OPENXML. Solo si es lo único del FROM
+    // y se lee de una variable o parámetro: con un JOIN o un OPENJSON sobre una columna se sigue marcando.
+    private static bool DeUnJsonOXmlDeEntrada(QuerySpecification consulta)
+    {
+        if (consulta.FromClause == null || consulta.FromClause.TableReferences.Count != 1) return false;
+        var origen = consulta.FromClause.TableReferences[0];
+        var json = origen as OpenJsonTableReference;
+        if (json != null) return SinParentesis(json.Variable) is VariableReference;
+        // @xml.nodes('…') no: puede traer varios nodos (un lote) y la usuaria aún no lo decidió (7 dic.).
+        return origen is OpenXmlTableReference;
+    }
+
     private bool DeUnaTemporalDeUnaFila(QuerySpecification consulta)
     {
         if (consulta.FromClause.TableReferences.Count != 1) return false;
@@ -1936,6 +2397,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void Visit(BinaryExpression expresion)
     {
+        if (expresion.BinaryExpressionType == BinaryExpressionType.Add) RevisarTextoMasNumero(expresion);
         if (expresion.BinaryExpressionType != BinaryExpressionType.Divide) return;
         var divisor = SinParentesis(expresion.SecondExpression);
         if (divisor is Literal) return;

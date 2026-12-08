@@ -44,6 +44,12 @@ EQUIVALENTES = {
     "SQL_DINAMICO_CONCATENA_PARAMETRO": {"SQL_DINAMICO_PROHIBIDO"},
 }
 
+# Críticos que NO impiden crear el objeto: fallan recién al ejecutarlo. Son de Procedimientos y Reportes; en Tablas y
+# Diccionarios no se muestran (usuaria, 7 dic.: «lo que es de procedimientos, solo procedimientos»; 62PSO2026_DD_PA
+# mostraba «Texto unido a un número» del PA). Probado en su SQLEXPRESS: «'Linea: ' + ERROR_LINE()» crea el PA y falla
+# al ejecutarlo (Msg 245); los demás críticos impiden crearlo (Msg 109, 205, 147, 1011, 137, 134, 135, 133, 239…).
+SOLO_AL_EJECUTAR = {"TEXTO_MAS_NUMERO"}
+
 
 def _cajitas(tipo: str, sql: str, diccionario: str, indices: str, esquema: str = "") -> List[tuple]:
     """(seccion, texto) de cada cajita que se valida; la principal no lleva sección."""
@@ -149,7 +155,8 @@ def validar_para_modulo(tipo: str, sql: str, diccionario: str = "", indices: str
                 return {"disponible": False, "alcance": alcance,
                         "motivo": estado.get("motivo") or "El Validador SQL Server no está disponible en esta PC."}
             for hallazgo in encontrados:
-                if alcance == ESTRUCTURA and hallazgo.severidad != Severidad.CRITICO:
+                if alcance == ESTRUCTURA and (hallazgo.severidad != Severidad.CRITICO
+                                              or hallazgo.regla in SOLO_AL_EJECUTAR):
                     continue
                 if EQUIVALENTES.get(hallazgo.regla, set()) & reglas_caja:
                     continue

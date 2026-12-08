@@ -132,6 +132,14 @@ _COLUMNA_CONVERTIDA = re.compile(
     re.IGNORECASE,
 )
 _PREFIJO_TEXTO = re.compile(r"c[A-Z]")
+# Lo que se lee de un JSON o un XML (OPENJSON … WITH, OPENXML, .nodes(), .value()) llega siempre como texto: su conversión no se
+# marca (usuaria, 7 dic.: «CONVERT_IMPLICIT(varchar(13),OPENJSON_EXPLICIT.[CodigoPersonaResponsable],0)» en un INSERT).
+_ORIGEN_JSON_XML = re.compile(r"(?:OPENJSON_\w+|OPENXML|XML Reader.*)$", re.IGNORECASE)
+
+
+def _de_json_o_xml(conversion: re.Match) -> bool:
+    origen = conversion.group("calificadores").rstrip(".").split(".")[-1].strip("[]")
+    return bool(_ORIGEN_JSON_XML.match(origen))
 
 
 def _casos_columna_texto(sentencias: List[Dict], resaltes=None) -> Dict[Tuple[str, str, str], Dict]:
@@ -152,7 +160,7 @@ def _casos_columna_texto(sentencias: List[Dict], resaltes=None) -> Dict[Tuple[st
             for predicado in nodo.get("predicados", []):
                 for conversion in _COLUMNA_CONVERTIDA.finditer(predicado.get("texto", "")):
                     nombre = conversion.group("nombre")
-                    if not _PREFIJO_TEXTO.match(nombre) or (nombre.lower(), conversion.group("tipo").lower()) in alertadas:
+                    if not _PREFIJO_TEXTO.match(nombre) or _de_json_o_xml(conversion) or (nombre.lower(), conversion.group("tipo").lower()) in alertadas:
                         continue
                     tabla = conversion.group("calificadores").rstrip(".").split(".")[-1].strip("[]")
                     caso = casos.setdefault((nombre, tabla, conversion.group("tipo").lower()), {"consultas": [], "nodos": []})
@@ -210,7 +218,8 @@ _REFERENCIA_EXPR = re.compile(r"\[(Expr\d+)\]")
 
 def _conversiones_de_columnas(texto: str) -> List[re.Match]:
     """Conversiones sobre una columna real que no es de texto (las de texto las ve «columna de texto convertida»)."""
-    return [m for m in _COLUMNA_CONVERTIDA.finditer(texto) if not _PREFIJO_TEXTO.match(m.group("nombre"))]
+    return [m for m in _COLUMNA_CONVERTIDA.finditer(texto)
+            if not _PREFIJO_TEXTO.match(m.group("nombre")) and not _de_json_o_xml(m)]
 
 
 def _recorrido_costoso(sentencia: Dict, tabla: str):
@@ -361,7 +370,7 @@ def conversion_columna_a_destino(sentencias: List[Dict]) -> List[Hallazgo]:
                     texto_a_numero_o_fecha = (_PREFIJO_TEXTO.match(nombre)
                                               and re.fullmatch(f"{_TIPO_FECHA}|{_TIPO_NUMERICO}", tipo))
                     if definida.group("expr") in en_filtro or (nombre.lower(), tipo) in alertadas \
-                            or texto_a_numero_o_fecha:
+                            or texto_a_numero_o_fecha or _de_json_o_xml(definida):
                         continue
                     lugares.setdefault(f"{nodo['fisica']} del {sentencia['tipo']}")
                     marca = {"consulta": sentencia["numero"], "nodo": nodo["id"]}

@@ -31,7 +31,10 @@ class TestTablasExistentesJuntas(unittest.TestCase):
             "tabla): Índice IXUN_CuentasOrdenEstadisticoCapitalLote_cPeriodo_nTipoEstadistico_nMoneda_bVigente "
             "(tabla CONTABILIDAD.CuentasOrdenEstadisticoCapitalLote); Índice "
             "IXN_CuentasOrdenEstadisticoCapitalDet_nCuentasOrdenEstadisticoCapitalLoteId_cTipoProceso_nMoneda_cCtaCod_INC07 "
-            "(tabla CONTABILIDAD.CuentasOrdenEstadisticoCapitalDet). Se recomienda validar que cada tabla"))
+            "(tabla CONTABILIDAD.CuentasOrdenEstadisticoCapitalDet). Se recomienda validar si cada tabla realmente "
+            "requiere su índice, revisando las consultas que lo utilizarán y los índices existentes, ya que su "
+            "creación puede incrementar el consumo de recursos, especialmente en tablas con un volumen "
+            "considerable de datos."))
 
     def test_un_solo_indice_sigue_igual(self):
         texto = "CREATE NONCLUSTERED INDEX IXN_Cliente_cCodigo ON dbo.Cliente (cCodigo);"

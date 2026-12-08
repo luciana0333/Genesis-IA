@@ -191,3 +191,24 @@ class TestVocabularioDeProgramas(unittest.TestCase):
                       "Indica si la persona tiene carnet Conadis"):
             with self.subTest(texto=texto):
                 self.assertEqual(ortografia.palabras_mal_escritas(texto), [])
+
+
+class TestFalsosPositivos7Dic(unittest.TestCase):
+    """Diccionarios reales (usuaria, 7 dic.): «Pre Aprobado», «Amazon S3», «provisionar» y «[YYYY-MM-DD]»."""
+
+    def test_no_se_marcan(self):
+        for texto in ("Tipo de ventana de acuerdo al flujo. (1 = Pre Aprobado, 2 = Pignoraticio)",
+                      "Columna que almacena el nombre del bucket de Amazon S3.",
+                      "Identificador del trabajo generado por Amazon Textract.",
+                      "Representa la cuenta contable que se utiliza al momento de provisionar.",
+                      "La cuenta fue provisionada y se está provisionando",
+                      "ENTRADA: FECHA A PROCESAR [YYYY-MM-DD]", "ENTRADA: FECHA A PROCESAR [YYYYMMDD]",
+                      "Fecha en formato dd/mm/yyyy hh:mi:ss", "ENTRADA: HORA HH24MISS"):
+            with self.subTest(texto=texto):
+                self.assertEqual(ortografia.palabras_mal_escritas(texto), [])
+
+    def test_los_errores_de_verdad_se_siguen_marcando(self):
+        for texto, palabra in (("Rpresenta la cuenta contable", "Rpresenta"), ("La fehca de registro", "fehca"),
+                               ("Se esta procezando el pago", "procezando"), ("Fecha de provisinar", "provisinar")):
+            with self.subTest(texto=texto):
+                self.assertIn(palabra, [p for p, _ in ortografia.palabras_mal_escritas(texto)])

@@ -43,6 +43,19 @@ class ValidadorEnModulos(unittest.TestCase):
                 self.assertEqual(resultado["alcance"], "estructura")
                 self.assertEqual(resultado["hallazgos"], [])
 
+    def test_lo_que_solo_falla_al_ejecutar_queda_en_procedimientos(self):
+        """62PSO2026_DD_PA (usuaria, 7 dic.): «lo que es de procedimientos, solo procedimientos». «'texto' +
+        ERROR_LINE()» deja crear el PA y falla al ejecutarlo: no sale en Tablas ni en Diccionarios."""
+        pa = ("CREATE PROCEDURE dbo.PA_Prueba_Upd @nId INT AS\nBEGIN\n  BEGIN TRY\n    SELECT @nId\n  END TRY\n"
+              "  BEGIN CATCH\n    PRINT 'dbo.PA_Prueba_Upd: ' + ERROR_LINE();\n  END CATCH\nEND")
+        self.assertIn("TEXTO_MAS_NUMERO", _reglas(validar_para_modulo("procedimiento_normal", pa)))
+        for tipo in ("tabla_estructura", "tabla", "procedimiento", "funcion"):
+            with self.subTest(tipo):
+                self.assertNotIn("TEXTO_MAS_NUMERO", _reglas(validar_para_modulo(tipo, pa)))
+        # Lo que impide crear el PA sí sigue saliendo (variable no declarada: Msg 137).
+        no_crea = "CREATE PROCEDURE dbo.PA_Prueba_Sel AS\nBEGIN\n  SELECT @nNoExiste\nEND"
+        self.assertIn("VARIABLE_NO_DECLARADA", _reglas(validar_para_modulo("procedimiento", no_crea)))
+
     def test_error_de_sintaxis_sale_en_todos_los_modulos(self):
         roto = "CREATE TABLE dbo.Cliente (nClienteId INT,, cNombre VARCHAR(50))"
         for tipo in ("procedimiento_normal", "reporte", "tabla_estructura", "tabla", "procedimiento", "funcion"):

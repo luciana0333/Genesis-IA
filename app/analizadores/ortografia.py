@@ -151,6 +151,10 @@ def es_palabra_valida(palabra: str) -> bool:
     # exoneración, bancarización…: la tilde la revisa tilde_correcta.
     if _sustantivo_de_verbo(palabra):
         return True
+    # Verbo que sale de un sustantivo en -ión y que el diccionario no trae: provisión → provisionar, provisionada,
+    # provisionando (usuaria, 7 dic., 80PSA2026_DD_PA: «al momento de provisionar» sugería «provisional»).
+    if _verbo_de_sustantivo(n):
+        return True
     # Prefijos comunes: si «programados» es válida, «reprogramados» también.
     for prefijo in _PREFIJOS:
         if n.startswith(prefijo) and len(n) - len(prefijo) >= 4 and es_palabra_valida(n[len(prefijo):]):
@@ -210,8 +214,15 @@ def _parece_identificador(palabra: str) -> bool:
     return bool(_IDENTIFICADOR_CAMEL.match(palabra) or _IDENTIFICADOR_PASCAL.match(palabra))
 
 
+# Formato de fecha u hora escrito en la descripción: YYYY, YYYYMMDD, yyyy, HH24MISS (usuaria, 7 dic.,
+# 102PSN2026_03_DD_PA: «FECHA A PROCESAR [YYYY-MM-DD]» marcaba «YYYY»).
+_FORMATO_DE_FECHA = re.compile(r"^(?:yyyy|yy|mm|dd|hh24|hh12|hh|mi|ss|ms)+$", re.IGNORECASE)
+
+
 def _debe_ignorarse(palabra: str, nombres_objeto: Set[str], texto_en_mayusculas: bool = False) -> bool:
     if len(palabra) < _LONGITUD_MINIMA:
+        return True
+    if _FORMATO_DE_FECHA.match(palabra):
         return True
     # Siglas (RUC, DNI, SQL). Si la descripción está escrita en mayúsculas, solo se toman
     # como siglas las palabras cortas: las demás se revisan (CONSULTA LA ROJSH DEL CLIENTE).
@@ -293,6 +304,21 @@ def _sustantivo_de_verbo(palabra: str) -> Optional[str]:
     return None
 
 
+_FORMAS_DE_VERBO_EN_IONAR = ("ionar", "ionado", "ionada", "ionados", "ionadas", "ionando", "iona", "ionan", "ione",
+                             "ionen")
+
+
+def _verbo_de_sustantivo(normalizada: str) -> bool:
+    """True si la palabra es una forma de un verbo en -ionar cuyo sustantivo en -ión existe (provisión → provisionar)."""
+    if not _diccionario_es():
+        return False
+    for final in sorted(_FORMAS_DE_VERBO_EN_IONAR, key=len, reverse=True):
+        raiz = normalizada[: -len(final)]
+        if normalizada.endswith(final) and len(raiz) >= 3:
+            return (raiz + "ión") in _diccionario_es()
+    return False
+
+
 def tilde_correcta(palabra: str) -> Optional[List[str]]:
     """
     Si la palabra está bien escrita salvo por la tilde, sus formas correctas («codigo» -> ['código'],
@@ -365,8 +391,22 @@ def errores_en_nombre(nombre: str) -> List[Tuple[str, List[str]]]:
     prefijo = _NOMBRE_CON_PREFIJO.match(nombre or "")
     if not prefijo or not disponible():
         return []
+    return _errores_en_palabras(nombre[prefijo.end():])
+
+
+def errores_en_nombre_de_tabla(nombre: str) -> List[Tuple[str, List[str]]]:
+    """
+    Palabras mal escritas en el nombre de una tabla (usuaria, 7 dic.: dbo.IncidetesBCRP → IncidentesBCRP). La tabla
+    no lleva prefijo de tipo; se revisa cada palabra con los mismos cuidados que en una columna.
+    """
+    if not nombre or not disponible():
+        return []
+    return _errores_en_palabras(nombre.strip("[]"))
+
+
+def _errores_en_palabras(texto: str) -> List[Tuple[str, List[str]]]:
     errores = []
-    for palabra in _PALABRAS_DEL_NOMBRE.findall(nombre[prefijo.end():]):
+    for palabra in _PALABRAS_DEL_NOMBRE.findall(texto):
         if palabra.isupper() or len(palabra) < _LARGO_MINIMO_NOMBRE:
             continue
         if es_palabra_valida(palabra) or tilde_correcta(palabra) or _es_inicio_de_palabra(palabra):
@@ -518,7 +558,7 @@ def palabras_mal_escritas(
     """
     if not disponible() or not texto:
         return []
-    ignorar = {normalizar(n) for n in nombres_objeto if n}
+    ignorar = {normalizar(n) for n in nombres_objeto if n} | _NOMBRES_DEL_SCRIPT.get()
     # Las palabras que forman el nombre de lo que se documenta son vocabulario del equipo: si el parámetro
     # se llama @nMicroservicioId o @cCodTrx, «microservicio» y «Trx» no son errores en su descripción.
     ignorar |= {normalizar(p) for n in nombres_objeto if n for p in _PALABRAS_DEL_NOMBRE.findall(n)}
@@ -562,6 +602,10 @@ def palabras_mal_escritas(
 # arma toda con piezas de los nombres del script (procedimientos, parámetros, columnas), es un nombre de objeto.
 # Una pieza puede ir abreviada, desde 3 letras (DET por DETALLE). Va junto con la regla de la forma de la palabra.
 _VOCABULARIO_DEL_SCRIPT: ContextVar[FrozenSet[str]] = ContextVar("vocabulario_del_script", default=frozenset())
+# Nombres completos del script (tablas, columnas, parámetros), sin tildes y en minúsculas. Un diccionario con varias
+# tablas se revisa tabla por tabla, y la descripción de una puede nombrar a otra del mismo script: «…identificador de la
+# tabla IncidentesBCRP» en la columna de dbo.IncidentesBCRPHist no es una palabra mal escrita (usuaria, 7 dic.).
+_NOMBRES_DEL_SCRIPT: ContextVar[FrozenSet[str]] = ContextVar("nombres_del_script", default=frozenset())
 _NOMBRE_EN_SCRIPT = re.compile(r"@[A-Za-z_][\w$#]*|[A-Za-z][\w$#]*_[\w$#]*|[a-z]+[A-Z][\w$#]*|[A-Z][a-z]+[A-Z][\w$#]*")
 _PIEZA = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 
@@ -580,9 +624,12 @@ def vocabulario_de_nombres(texto: str) -> FrozenSet[str]:
 def usar_nombres_del_script(texto: str):
     """Mientras dura, el corrector reconoce los nombres armados con piezas de los nombres de este script."""
     marca = _VOCABULARIO_DEL_SCRIPT.set(vocabulario_de_nombres(texto))
+    marca_nombres = _NOMBRES_DEL_SCRIPT.set(frozenset(
+        normalizar(nombre.lstrip("@")) for nombre in _NOMBRE_EN_SCRIPT.findall(texto or "")))
     try:
         yield
     finally:
+        _NOMBRES_DEL_SCRIPT.reset(marca_nombres)
         _VOCABULARIO_DEL_SCRIPT.reset(marca)
 
 

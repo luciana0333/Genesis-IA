@@ -78,6 +78,51 @@ class TestScripts(unittest.TestCase):
                          "(ej.: INSERT INTO dbo.P (columna1, columna2, …) SELECT …), ya que así cada valor va a su "
                          "columna aunque la tabla cambie.")
 
+    def test_varios_insert_sin_columnas_en_una_sola_observacion(self):
+        """62PSO2026_Constante (usuaria, 7 dic.): «no debe haber observaciones duplicadas». Una tarjeta, en tabla."""
+        sql = ("  INSERT INTO Seguridad.M_Contenedor VALUES ('016102','BCRP','P.png',1,16,0);\n"
+               "  INSERT INTO Seguridad.M_Elemento VALUES ('1','A',NULL),\n    ('2','B',NULL);\n"
+               "  INSERT INTO Seguridad.M_Contenedor VALUES ('016103','X','P.png',1,16,0);\n"
+               "  INSERT dbo.P SELECT 2, 'y';")
+        hallazgos = [h for h in verificar_script(TRY.format(cuerpo=sql)) if h.regla == "SCRIPT_INSERT_SIN_COLUMNAS"]
+        self.assertEqual(len(hallazgos), 1)
+        hallazgo = hallazgos[0]
+        self.assertTrue(hallazgo.mensaje.startswith(
+            "Se identificaron 4 INSERT sin indicar sus columnas: Seguridad.M_Contenedor (6 valores); "
+            "Seguridad.M_Elemento (3 valores); dbo.P (SELECT). Se recomienda indicarlas en cada INSERT"),
+            hallazgo.mensaje)
+        self.assertEqual([(g["nombre"], g["envia"], len(g["lineas"])) for g in hallazgo.grupos],
+                         [("Seguridad.M_Contenedor", ["6 valores"], 2), ("Seguridad.M_Elemento", ["3 valores"], 1),
+                          ("dbo.P", ["SELECT"], 1)])
+        self.assertEqual(len(hallazgo.lineas), 4)
+
+    def test_no_sugiere_nolock_al_leer_la_tabla_despues_de_insertar(self):
+        """62PSO2026_Constante (usuaria, 7 dic.): «INSERT INTO Seguridad.M_Contenedor …» y luego el MAX del Id en esa
+        misma tabla. Con NOLOCK el MAX podría traer el Id sin confirmar de otra sesión."""
+        insert_y_max = ("  INSERT INTO Seguridad.M_Contenedor (cCod, cNombre) VALUES ('016102', 'BCRP');\n"
+                        "  DECLARE @nIdConten INT = (SELECT MAX(nIdConten) FROM Seguridad.M_Contenedor);\n"
+                        "  INSERT INTO Seguridad.M_Elemento (nIdConten, cNombre) VALUES (@nIdConten, 'A');")
+        self.assertNotIn("NOLOCK_POR_EVALUAR", _reglas(TRY.format(cuerpo=insert_y_max)))
+        sin_falsos_negativos = {
+            # Se lee ANTES de insertar: se sigue sugiriendo.
+            "lectura antes del insert": "  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Lote);\n"
+                                        "  INSERT INTO dbo.Lote (nId) VALUES (@n + 1);",
+            # Se inserta en otra tabla: se sigue sugiriendo.
+            "otra tabla": "  INSERT INTO dbo.Lote (nId) VALUES (1);\n  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Cliente);",
+            # Insertar en una temporal con el mismo nombre no cuenta.
+            "temporal": "  CREATE TABLE #Lote (nId INT);\n  INSERT INTO #Lote (nId) VALUES (1);\n"
+                        "  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Lote);",
+        }
+        for caso, cuerpo in sin_falsos_negativos.items():
+            with self.subTest(caso=caso):
+                self.assertIn("NOLOCK_POR_EVALUAR", _reglas(TRY.format(cuerpo=cuerpo)))
+
+    def test_en_procedimientos_el_insert_no_cuenta(self):
+        """Solo scripts: en un procedimiento leer después de un INSERT se sigue observando (regla de siempre)."""
+        sql = ("CREATE PROCEDURE dbo.PA_Prueba_Ins AS\nBEGIN\n  INSERT INTO dbo.Lote (nId) VALUES (1);\n"
+               "  SELECT MAX(nId) FROM dbo.Lote;\nEND")
+        self.assertIn("NOLOCK_POR_EVALUAR", [h.regla for h in verificar_procedimiento_normal(sql)])
+
     def test_nada_del_nombre_ni_encabezado_y_textos_de_script(self):
         hallazgos = verificar_script(TRY.format(cuerpo="  DECLARE @nSinUso INT;\n  UPDATE dbo.C SET n = 1 WHERE i = 1;"))
         self.assertFalse(any(h.regla.startswith(("PROCEDIMIENTO_", "ENCABEZADO_")) for h in hallazgos))

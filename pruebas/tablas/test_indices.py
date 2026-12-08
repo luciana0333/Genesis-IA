@@ -302,7 +302,9 @@ class TestIndices(unittest.TestCase):
                 self.assertTrue(mensaje(indices, tabla).startswith(
                     "Se identificó que el índice IXN_Cliente_cDocumento se crea sobre una tabla que ya existe "
                     "(CLICKTOPAY.Cliente). Se recomienda validar"))
-                self.assertIn("validar que la tabla realmente necesite este índice", mensaje(indices, tabla))
+                self.assertIn("Se recomienda validar si la tabla realmente requiere este índice, revisando las consultas que lo "
+                              "utilizarán y los índices existentes, ya que su creación puede incrementar el consumo de "
+                              "recursos, especialmente en tablas con un volumen considerable de datos.", mensaje(indices, tabla))
         con_errores = "CREATE INDEX idx ON Cliente (cX);"
         self.assertEqual([r for r, _ in reglas(con_errores, "")],
                          ["INDICE_PREFIJO_INVALIDO", "INDICE_SIN_ESQUEMA", "INDICE_TABLA_EXISTENTE"])

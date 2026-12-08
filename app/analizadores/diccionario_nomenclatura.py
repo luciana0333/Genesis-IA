@@ -99,7 +99,7 @@ def nomenclatura_tabla(nombre: str) -> List[Tuple[str, str]]:
     if " " in nombre:
         problemas.append("tiene espacios")
     sugerido = _a_pascal_case(nombre)
-    if not sugerido[:1].isupper():
+    if sugerido and not sugerido[:1].isupper():
         sugerido = sugerido[:1].upper() + sugerido[1:]
     if not nombre[:1].isupper() and not prefijo:
         problemas.append("no empieza con mayúscula")
@@ -108,5 +108,6 @@ def nomenclatura_tabla(nombre: str) -> List[Tuple[str, str]]:
     detalle = " y ".join([", ".join(problemas[:-1]), problemas[-1]]) if len(problemas) > 1 else problemas[0]
     return [("TABLA_NOMBRE_NO_ESTANDAR",
              f"El nombre de la tabla {nombre} {detalle}. Usar un nombre con cada palabra iniciando en "
-             f"mayúscula, sin prefijos ni guiones bajos, ya que es la nomenclatura del manual "
-             f"(ej.: {sugerido}).")]
+             f"mayúscula, sin prefijos ni guiones bajos, ya que es la nomenclatura del manual"
+             # Si no se puede separar el nombre en palabras, se da la observación sin ejemplo (usuaria, 7 dic.).
+             + (f" (ej.: {sugerido})." if sugerido else "."))]
