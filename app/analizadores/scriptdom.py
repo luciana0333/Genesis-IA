@@ -32,7 +32,7 @@ from app.analizadores.comentario_sin_apertura import (
 )
 from app.analizadores.scriptdom_mensajes import (
     MENSAJES, consulta_de_nulos, consulta_de_tipos, es_formato_de_fecha_corto, lineas_del_hecho, mensaje_agrupado, mensaje_hecho,
-    grupos_isnull_validar, mensaje_drop_temporal_inexistente, mensaje_isnull_validar_partes, mensaje_pista_sin_with, mensaje_varchar_sin_tamano_entero,
+    grupos_dato_cortado, grupos_isnull_validar, mensaje_drop_temporal_inexistente, mensaje_isnull_validar_partes, mensaje_pista_sin_with, mensaje_varchar_sin_tamano_entero,
     mensaje_varchar_sin_tamano_fecha, severidad,
 )
 from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
@@ -449,7 +449,8 @@ def validar_estructura(sql: str) -> Optional[List[Hallazgo]]:
             por_tipo.setdefault(hecho["tipo"], []).append(hecho)
     for tipo, hechos in por_tipo.items():
         mensaje = mensaje_del_tipo(tipo, hechos)
-        grupos = grupos_isnull_validar(hechos) if tipo == "ISNULL_VALIDAR_NULOS" else None
+        grupos = (grupos_isnull_validar(hechos) if tipo == "ISNULL_VALIDAR_NULOS"
+                  else grupos_dato_cortado(hechos) if tipo == "DATO_CORTADO_EN_VARIABLE" else None)
         if not mensaje:
             continue
         # La línea del hallazgo es la suya; arriba de la tarjeta van también las que el texto ya no dice.
@@ -463,7 +464,7 @@ def validar_estructura(sql: str) -> Optional[List[Hallazgo]]:
         elif tipo == "CONVERSION_PREVISIBLE_VALIDAR":
             hallazgo.consulta = consulta_de_tipos(hechos)  # el tipo real de cada columna comparada (22 nov.)
         if grupos:
-            hallazgo.grupos = grupos  # desde 3 tablas: la pantalla lo muestra como tabla (Tabla | Columnas)
+            hallazgo.grupos = grupos  # la pantalla lo muestra como tabla (ISNULL: Tabla | Columnas; dato cortado)
             # Una parada por cada ISNULL, tabla por tabla (como «COLLATE no especificado»): «6 casos».
             hallazgo.lineas = [linea for grupo in grupos for linea in grupo["lineas"]]
         hallazgos.append(hallazgo)

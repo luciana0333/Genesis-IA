@@ -409,9 +409,9 @@ def _juntar_tablas_existentes(hallazgos: List[Hallazgo]) -> List[Hallazgo]:
         regla="INDICE_TABLA_EXISTENTE",
         mensaje=(
             f"Se identificaron {len(existentes)} índices para tablas que ya existen (su CREATE TABLE no está en el "
-            f"script de la tabla): {casos}. Se recomienda validar que cada tabla realmente necesite su índice, "
-            f"revisando las consultas que lo usarán y los índices que ya tiene, ya que en una tabla con datos un "
-            f"índice nuevo ocupa espacio, vuelve más lentas las inserciones y podría repetir uno existente."
+            f"script de la tabla): {casos}. Se recomienda validar si cada tabla realmente requiere su índice, "
+            f"revisando las consultas que lo utilizarán y los índices existentes, ya que su creación puede "
+            f"incrementar el consumo de recursos, especialmente en tablas con un volumen considerable de datos."
         ),
     )
     junta.seccion = "indices"
@@ -726,9 +726,10 @@ def _validar_indice(texto: str, indice: _Indice, tabla_script: Optional[_Tabla])
             texto, indice.posicion_tabla, "INDICE_TABLA_EXISTENTE",
             # Primera oración: texto de la usuaria (2 nov.).
             f"Se identificó que el índice {indice.nombre} se crea sobre una tabla que ya existe ({tabla}). "
-            f"Se recomienda validar que la tabla realmente necesite este "
-            f"índice, revisando las consultas que lo usarán y los índices que ya tiene, ya que en una tabla con "
-            f"datos un índice nuevo ocupa espacio, vuelve más lentas las inserciones y podría repetir uno existente.",
+            # Recomendación: texto de la usuaria (7 dic.).
+            f"Se recomienda validar si la tabla realmente requiere este índice, revisando las consultas que lo "
+            f"utilizarán y los índices existentes, ya que su creación puede incrementar el consumo de recursos, "
+            f"especialmente en tablas con un volumen considerable de datos.",
         ))
         hallazgos[-1].indice, hallazgos[-1].tabla = indice.nombre, tabla  # para juntarlos en una observación
         return hallazgos

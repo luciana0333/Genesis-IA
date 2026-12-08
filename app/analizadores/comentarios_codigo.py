@@ -90,17 +90,41 @@ _PALABRAS_DEL_ESPANOL = {
     "SEGUN", "SEGÚN", "SE", "SI", "SIN", "SU", "SUS", "CUANDO", "DONDE", "ENTRE", "SOBRE", "HACIA", "DESDE", "HASTA",
     "ESTA", "ESTE", "ESTOS", "ESTAS", "ESA", "ESE", "ESOS", "ESAS",
 }
-_SENTENCIA_Y_PALABRA = re.compile(
-    rf"(?:--|/\*)\s*(?:\(\s*)*(?:{_SENTENCIAS})\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]+)\b(.*)", re.IGNORECASE | re.DOTALL)
-_SIGNOS_DE_CODIGO = re.compile(r"[=@.'(),*<>#\[\]+;]")
+_SENTENCIA_Y_RESTO = re.compile(rf"(?:--|/\*)\s*(?:\(\s*)*(?:{_SENTENCIAS})\s+(.*)", re.IGNORECASE | re.DOTALL)
+# Signos que solo tiene el código. El punto, la coma, los dos puntos y los paréntesis de una frase se revisan aparte.
+_SIGNOS_DE_CODIGO = re.compile(r"[=@'*<>#\[\]+;]")
+# «tabla.columna» o «dbo.PA_X» (punto entre palabras) y «FUNCION(…)» (palabra pegada al paréntesis).
+_FORMA_DE_CODIGO = re.compile(r"\w\.\w|\w\(")
+# Palabras de SQL que no aparecen en una explicación en español: si están, es código (--DELETE A FROM dbo.T A).
+_CLAUSULAS = {
+    "FROM", "WHERE", "SET", "JOIN", "INTO", "VALUES", "TOP", "ON", "AS", "BY", "AND", "OR", "IN", "IS", "NOT", "NULL",
+    "INNER", "LEFT", "RIGHT", "OUTER", "CROSS", "GROUP", "ORDER", "HAVING", "UNION", "EXISTS", "OUTPUT", "WITH",
+    "NOLOCK", "CASE", "WHEN", "THEN", "ELSE", "END", "DISTINCT", "BETWEEN", "LIKE", "TABLE", "PROCEDURE", "PROC",
+}
+# Conectores de una sola letra: cuentan solo si les sigue otra palabra del español («A LA», «Y LOS»), porque solos
+# pueden ser alias (SELECT A, B).
+_CONECTORES_CORTOS = {"A", "Y", "O", "E"}
 
 
 def _es_descripcion(comentario: str) -> bool:
-    match = _SENTENCIA_Y_PALABRA.match(comentario.rstrip())
-    if not match or match.group(1).upper() not in _PALABRAS_DEL_ESPANOL:
+    """«--UPDATE EN LA TABLA TEMPORAL DE CUENTAS APERTURADAS» (usuaria, 2 dic.) y sus variantes (7 dic.): «… DE
+    CUENTAS.», «… (CTS)», «…, PARA EL EXTORNO», «--UPDATE A LA TABLA», «--UPDATE TABLA TEMPORAL DE CUENTAS». Palabras
+    sueltas con alguna del español y sin signos ni palabras de código."""
+    match = _SENTENCIA_Y_RESTO.match(comentario.rstrip())
+    if not match:
         return False
-    resto = re.sub(r"\*/\s*$", "", match.group(2))  # el cierre de /* … */ no es un signo de código
-    return not _SIGNOS_DE_CODIGO.search(resto)
+    resto = re.sub(r"\*/\s*$", "", match.group(1))  # el cierre de /* … */ no es un signo de código
+    if _SIGNOS_DE_CODIGO.search(resto) or _FORMA_DE_CODIGO.search(resto):
+        return False
+    palabras = [p.upper() for p in re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ0-9_]+", resto)]
+    if any(p in _CLAUSULAS for p in palabras):
+        return False
+    for i, palabra in enumerate(palabras):
+        if palabra in _PALABRAS_DEL_ESPANOL:
+            return True
+        if palabra in _CONECTORES_CORTOS and i + 1 < len(palabras) and palabras[i + 1] in _PALABRAS_DEL_ESPANOL:
+            return True
+    return False
 
 
 def comentarios_con_codigo(texto: str) -> List[int]:

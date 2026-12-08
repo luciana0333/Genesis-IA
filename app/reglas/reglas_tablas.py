@@ -27,6 +27,11 @@ def _regla(codigo, nombre, severidad, descripcion):
 
 REGLAS_TABLAS = {
     # --- Tabla (solo CREATE) --------------------------------------------
+    "TIPO_DISTINTO_CON_HISTORICO": _regla(
+        "TIPO_DISTINTO_CON_HISTORICO", "Columna con distinto tipo que en su histórico", "alto",
+        "Una tabla y su histórico (…Hist, …Historico, …Log) del mismo script deben tener cada columna con el mismo "
+        "tipo y tamaño: el histórico guarda los mismos datos (usuaria, 7 dic., dbo.IncidentesBCRP).",
+    ),
     "TABLA_DUPLICADA": _regla(
         "TABLA_DUPLICADA", "Tabla duplicada en el script", "critico",
         "La misma tabla se crea dos veces (dos CREATE TABLE); SQL Server falla en la segunda (error 2714).",
@@ -38,6 +43,11 @@ REGLAS_TABLAS = {
     "TABLA_SIN_ESQUEMA": _regla(
         "TABLA_SIN_ESQUEMA", "Tabla sin esquema", "alto",
         "Toda tabla nueva debe indicar explícitamente su esquema (ej.: dbo.Persona).",
+    ),
+    "TABLA_NOMBRE_MAL_ESCRITO": _regla(
+        "TABLA_NOMBRE_MAL_ESCRITO", "Nombre de tabla mal escrito", "medio",
+        "Una palabra del nombre de la tabla parece mal escrita (ej.: IncidetesBCRP → IncidentesBCRP). Solo palabras "
+        "de 6 letras o más con una corrección segura, como en las columnas (usuaria, 7 dic.).",
     ),
     "TABLA_NOMBRE_NO_PASCALCASE": _regla(
         "TABLA_NOMBRE_NO_PASCALCASE", "Nombre de tabla fuera del estándar", "alto",

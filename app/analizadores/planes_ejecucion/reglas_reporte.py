@@ -107,8 +107,12 @@ _RECOMENDACION_INSERTS = (
 # Conversión de un valor calculado por SQL Server ([Expr1019]): su nombre interno no le dice nada al lector,
 # así que se resume por tipo («6 a varchar(10)»). Si es sobre una columna real, se muestra la expresión.
 _CONVERSION_INTERNA = re.compile(r"CONVERT_IMPLICIT\((\w+(?:\([^()]*\))?),\[Expr\d+\],\d+\)", re.IGNORECASE)
-# El valor viene directo del lector del XML: «CONVERT_IMPLICIT(int,XML Reader with XPath filter.[value],0)».
-_VALOR_DEL_XML = re.compile(r"CONVERT_IMPLICIT\(\w+(?:\([^()]*\))?,XML Reader[^,]*\.\[\w+\],\d+\)", re.IGNORECASE)
+# El valor viene directo del lector del XML o del JSON: «CONVERT_IMPLICIT(int,XML Reader with XPath filter.[value],0)»,
+# «CONVERT_IMPLICIT(datetime,OPENJSON_EXPLICIT.[cFecha],0)», «CONVERT_IMPLICIT(varchar(13),[OpenXML].[c],0)». Llega
+# siempre como texto: no se observa (usuaria, 7 dic.).
+_VALOR_DEL_XML = re.compile(
+    r"CONVERT_IMPLICIT\(\w+(?:\([^()]*\))?,(?:XML Reader[^,]*|OPENJSON_\w+|\[OPENJSON_\w+\]|\[?OPENXML\]?)\.\[[^\]]+\],\d+\)",
+    re.IGNORECASE)
 _OPERADORES_INSERT = {"INSERT", "TABLE INSERT", "CLUSTERED INDEX INSERT", "INDEX INSERT"}
 
 

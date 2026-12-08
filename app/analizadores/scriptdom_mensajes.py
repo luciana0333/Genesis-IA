@@ -264,6 +264,60 @@ def _isnull_trunca(h: Dict) -> Partes:
             "expresión sin avisar.")
 
 
+# Texto unido a un número y dato que se corta en una variable más chica (usuaria, 7 dic.): seguro → se afirma;
+# lo que depende del contenido real → «Se recomienda validar».
+def _texto_mas_numero(h: Dict) -> Partes:
+    return (f"Se identificó que se une un texto con un valor numérico sin convertirlo ({h['texto']} + {h['numero']}).",
+            "Se recomienda convertir el valor numérico con CAST(… AS VARCHAR(n)) o usar CONCAT, ya que SQL Server "
+            "intenta convertir el texto a número y la sentencia falla al ejecutarse.")
+
+
+def _texto_mas_numero_validar(h: Dict) -> Partes:
+    return (f"Se identificó que se une la variable de texto {h['texto']} con un valor numérico sin convertirlo "
+            f"({h['numero']}).",
+            "Se recomienda validar el contenido de la variable y convertir el valor numérico con CAST(… AS VARCHAR(n)) "
+            "o usar CONCAT, ya que si la variable no contiene solo números la sentencia falla al ejecutarse, y si los "
+            "contiene SQL Server los suma en lugar de unirlos.")
+
+
+def _dato_cortado(h: Dict) -> Partes:
+    return (f"Se identificó que {h['origen']} ({h['tipoOrigen']}) se guarda en {h['variable']}, declarada como "
+            f"{h['tipoVariable']}.",
+            f"Se recomienda validar que el dato no supere los {h['largo']} caracteres o declarar la variable con el "
+            f"mismo tamaño que el dato de origen, ya que si lo supera SQL Server lo corta sin mostrar error y se "
+            f"pierde información.")
+
+
+# «Dato que se corta en una variable más chica» con varios casos: en tabla, no en el párrafo (usuaria, 7 dic.).
+DATO_CORTADO_EN_TABLA_DESDE = 2
+_COLUMNA_DE_VARIABLE_TABLA = re.compile(r"^la columna (\S+) de (@\S+)$")
+_VALOR_DEL_XML = re.compile(r"^el valor '(.*)' del XML$")
+
+
+def _origen_corto(origen: str) -> str:
+    """Nombre del dato de origen para la tabla: «@CATALOGOS.nConsEquivalente», «XML '@g'», «cCorreoElec»."""
+    columna = _COLUMNA_DE_VARIABLE_TABLA.match(origen)
+    if columna:
+        return f"{columna.group(2)}.{columna.group(1)}"
+    xml = _VALOR_DEL_XML.match(origen)
+    if xml:
+        return f"XML '{xml.group(1)}'"
+    return "XML" if origen == "el valor del XML" else origen
+
+
+def grupos_dato_cortado(hechos: List[Dict]) -> Optional[List[Dict]]:
+    """Desde DATO_CORTADO_EN_TABLA_DESDE casos: una fila por caso (Dato de origen | Se guarda en | Tamaño).
+    `nombre` es lo que dice la barra de «Ver en el código» («Dato 1 de 3: origen → variable»): uno por caso, aunque
+    el mismo origen se guarde en varias variables."""
+    unicos = list({(int(h["linea"]), h["origen"], h["variable"]): h for h in hechos}.values())
+    if len(unicos) < DATO_CORTADO_EN_TABLA_DESDE:
+        return None
+    unicos.sort(key=lambda h: int(h["linea"]))
+    return [{"nombre": f"{_origen_corto(h['origen'])} → {h['variable']}", "tipo": "Dato",
+             "origen": _origen_corto(h["origen"]), "variable": h["variable"], "tipoOrigen": h["tipoOrigen"],
+             "tipoVariable": h["tipoVariable"], "lineas": [int(h["linea"])]} for h in unicos]
+
+
 def _texto_largo(h: Dict) -> Partes:
     return (f"Se identificó que a {h['variable']}, de {_cantidad(int(h['largo']), 'carácter', 'caracteres')}, se le "
             f"asigna '{h['texto']}', por lo que queda '{h['queda']}'.",
@@ -862,6 +916,9 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "COMPARACION_CON_NULL": (Severidad.ALTO, _con_null),
     "ISNULL_TRUNCA": (Severidad.ALTO, _isnull_trunca),
     "TEXTO_MAS_LARGO_QUE_VARIABLE": (Severidad.ALTO, _texto_largo),
+    "TEXTO_MAS_NUMERO": (Severidad.CRITICO, _texto_mas_numero),
+    "TEXTO_MAS_NUMERO_VALIDAR": (Severidad.ALTO, _texto_mas_numero_validar),
+    "DATO_CORTADO_EN_VARIABLE": (Severidad.ALTO, _dato_cortado),
     "BETWEEN_FECHA_SIN_HORA": (Severidad.ALTO, _between),
     "ROWCOUNT_DESPUES_DE_OTRA": (Severidad.ALTO, _rowcount),
     "PARAMETRO_OUTPUT_SIN_VALOR": (Severidad.ALTO, _output_sin_valor),
@@ -1066,6 +1123,13 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     "ROLLBACK_CON_TRANCOUNT_MAYOR_A_1": ("CATCH que validan la transacción con una condición que nunca se cumple, ya "
                                          "que el procedimiento abre una sola transacción",
                                          lambda h: f"IF {h['condicion']}", None),
+    "TEXTO_MAS_NUMERO": ("uniones de un texto con un valor numérico sin convertirlo",
+                         lambda h: f"{h['texto']} + {h['numero']}", None),
+    "TEXTO_MAS_NUMERO_VALIDAR": ("uniones de una variable de texto con un valor numérico sin convertirlo",
+                                 lambda h: f"{h['texto']} + {h['numero']}", None),
+    "DATO_CORTADO_EN_VARIABLE": ("datos que pueden cortarse al guardarse en una variable más chica",
+                                 lambda h: f"{h['origen']} ({h['tipoOrigen']}) en {h['variable']} ({h['tipoVariable']})",
+                                 None),
     "TEXTO_MAS_LARGO_QUE_VARIABLE": ("textos más largos que la variable que los recibe",
                                      lambda h: f"'{h['texto']}' en {h['variable']} (queda '{h['queda']}')", None),
 }
@@ -1080,6 +1144,7 @@ _CUENTA_CASOS = {
     "PUNTO_Y_COMA_ANTES_DE_WITH", "PUNTO_Y_COMA_FALTANTE", "TAMANO_FUERA_DE_RANGO", "VARCHAR_SIN_TAMANO",
     "NOT_IN_SUBCONSULTA", "THROW_TOMADO_COMO_TRANSACCION", "BREAK_FUERA_DE_WHILE", "ROWCOUNT_DESPUES_DE_OTRA",
     "SUBCONSULTAS_A_APPLY", "ISNULL_EN_COLUMNA_NOT_NULL", "UNION_COLUMNAS_DISTINTAS", "TEXTO_MAS_LARGO_QUE_VARIABLE",
+    "TEXTO_MAS_NUMERO", "TEXTO_MAS_NUMERO_VALIDAR", "DATO_CORTADO_EN_VARIABLE",
 }
 
 
@@ -1165,6 +1230,15 @@ _QUE_HACER_EN_PLURAL = {
     "CTE_COLUMNAS_DISTINTAS": "Igualar la cantidad de columnas en cada CTE, ya que SQL Server no ejecutará las consultas "
                               "(error 8159).",
     "TEXTO_MAS_LARGO_QUE_VARIABLE": "Ampliar el tamaño de las variables, ya que SQL Server corta el texto sin avisar.",
+    "TEXTO_MAS_NUMERO": "Se recomienda convertir los valores numéricos con CAST(… AS VARCHAR(n)) o usar CONCAT, ya que "
+                        "SQL Server intenta convertir el texto a número y la sentencia falla al ejecutarse.",
+    "TEXTO_MAS_NUMERO_VALIDAR": "Se recomienda validar el contenido de las variables y convertir los valores numéricos "
+                                "con CAST(… AS VARCHAR(n)) o usar CONCAT, ya que si una variable no contiene solo "
+                                "números la sentencia falla al ejecutarse, y si los contiene SQL Server los suma en lugar "
+                                "de unirlos.",
+    "DATO_CORTADO_EN_VARIABLE": "Se recomienda validar que cada dato no supere el tamaño de su variable o declarar las "
+                                "variables con el mismo tamaño que el dato de origen, ya que si lo supera SQL Server lo "
+                                "corta sin mostrar error y se pierde información.",
 }
 
 

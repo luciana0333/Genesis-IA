@@ -96,3 +96,12 @@ coberturadas
 fogapi
 myperu
 conadis
+# Términos de arquitectura (usuaria, 7 dic., tabla OCR.Idempotencia de 89PSA2026)
+idempotencia
+idempotente
+# Prefijo escrito suelto (usuaria, 7 dic., 207PSN2026_DD_PA: «Pre Aprobado» sugería «Prez»).
+pre
+# Servicios en la nube (usuaria, 7 dic., 89PSA2026: «Amazon S3», «Amazon Textract», «bucket»).
+amazon
+textract
+bucket

@@ -22,7 +22,7 @@ from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
 from app.analizadores.punto_y_coma import REGLA as REGLA_PUNTO_Y_COMA, punto_y_coma_repetido
 from app.analizadores.diccionario_agrupar import agrupar, con_elemento
 from app.analizadores.ortografia import (
-    disponible as diccionario_disponible, errores_en_nombre, es_palabra_valida, separar_palabras,
+    disponible as diccionario_disponible, errores_en_nombre, errores_en_nombre_de_tabla, es_palabra_valida, separar_palabras,
 )
 from app.analizadores.objetos_repetidos import hallazgo_repetidos, quitar_creaciones_repetidas
 from app.analizadores.siglas import es_sigla_aprobada, uso_de_siglas
@@ -553,6 +553,20 @@ def _validar_tabla(texto: str, esquema: Optional[str], tabla: str, referencia: s
         ), f"{referencia} → {sugerido}" if sugerido else referencia)
         observacion.sugerido = sugerido
         hallazgos.append(observacion)
+    # Nombre de la tabla con una palabra mal escrita (usuaria, 7 dic.): el diccionario acepta los nombres del script tal
+    # como están, así que el error se avisa aquí, una vez, igual que en las columnas (dbo.IncidetesBCRP).
+    mal_escritas = errores_en_nombre_de_tabla(tabla) if diccionario_disponible() else []
+    if mal_escritas:
+        correcto = tabla
+        for palabra, opciones in mal_escritas:
+            correcto = correcto.replace(palabra, opciones[0], 1)
+        cambios = ", ".join(f"«{palabra}» → «{opciones[0]}»" for palabra, opciones in mal_escritas)
+        hallazgos.append(con_elemento(_hallazgo(
+            texto, -1, "TABLA_NOMBRE_MAL_ESCRITO",
+            f"Se identificó que el nombre de la tabla {referencia} podría estar mal escrito: {cambios}. Se recomienda "
+            f"corregirlo ({correcto}) antes de crear la tabla, ya que después cambiar el nombre de una tabla obliga a "
+            f"modificar todos los objetos que la usan.",
+        ), f"{referencia} → {correcto}"))
     omitibles = sorted(set(_palabras_nombre_tabla(tabla)) & _PALABRAS_OMITIBLES_TABLA)
     if omitibles:
         hallazgos.append(_hallazgo(
@@ -1010,15 +1024,75 @@ def verificar_tabla(texto_sql: str, es_dbcmaica: bool = False) -> List[Hallazgo]
         hallazgos += _verificar_una_tabla(sentencia, es_dbcmaica)
     if len(sentencias) > 1:
         hallazgos = _agrupar_entre_tablas(hallazgos)
+        hallazgos += _tipos_distintos_con_historico(texto_sql, sentencias)
     else:
         hallazgos = agrupar(hallazgos, _PLANTILLAS_AGRUPADAS)
     return ([duplicada] if duplicada else []) + hallazgos + ([repetido] if repetido else [])
 
 
+# --- Tabla y su histórico en el mismo script (usuaria, 7 dic., dbo.IncidentesBCRP / dbo.IncidentesBCRPHist) ----------
+# «si es su hist y la tabla física está allí en el mismo script debería mantener el mismo dato». cCodigoEntidad
+# VARCHAR(4) en la tabla y VARCHAR(5) en el histórico: un código de 5 entra en uno y en el otro el INSERT falla
+# (error 2628, probado en SQLEXPRESS). Solo la tabla con su histórico (mismo nombre + Hist, Historico, Log…): dos
+# tablas cualesquiera pueden tener columnas del mismo nombre con otro propósito.
+_SUFIJO_HISTORICO = re.compile(r"^(?P<base>.+?)_?(?:Hist|Historico|Historial|Log|Bitacora|Auditoria|Audit|Aud)$", re.IGNORECASE)
+
+
+def _tipo_normalizado(definicion: str) -> str:
+    """VARCHAR(06) = VARCHAR(6), DECIMAL(018,02) = DECIMAL(18,2) (usuaria, 17 nov.)."""
+    return re.sub(r"\d+", lambda numero: str(int(numero.group())), re.sub(r"\s+", "", _tipo_completo(definicion)))
+
+
+def _tipos_distintos_con_historico(texto: str, sentencias: List[str]) -> List[Hallazgo]:
+    tablas = []  # (nombre para mostrar, nombre sin esquema, {columna: (nombre, tipo, posición)})
+    for sentencia in sentencias:
+        _, esquema, tabla = extraer_objeto_tabla(sentencia)
+        if not tabla:
+            continue
+        columnas = {}
+        for columna in extraer_columnas_nuevas(sentencia):
+            columnas.setdefault(columna.nombre.lower(), (columna.nombre, _tipo_normalizado(columna.definicion),
+                                                         columna.posicion))
+        tablas.append((f"{esquema}.{tabla}" if esquema else tabla, tabla.lower(), columnas))
+    por_nombre = {sin_esquema: (mostrar, columnas) for mostrar, sin_esquema, columnas in tablas}
+    grupos, primera = [], None
+    for historico, sin_esquema, columnas_hist in tablas:
+        sufijo = _SUFIJO_HISTORICO.match(sin_esquema)
+        if not sufijo or sufijo.group("base").lower() not in por_nombre:
+            continue
+        principal, columnas_tabla = por_nombre[sufijo.group("base").lower()]
+        for clave, (nombre, tipo_tabla, posicion_tabla) in columnas_tabla.items():
+            if clave not in columnas_hist or columnas_hist[clave][1] == tipo_tabla:
+                continue
+            _, tipo_hist, posicion_hist = columnas_hist[clave]
+            lineas = [_numero_linea(texto, posicion_tabla), _numero_linea(texto, posicion_hist)]
+            primera = primera if primera is not None else posicion_hist
+            grupos.append({
+                "nombre": nombre, "tipo": "Columna", "lineas": lineas, "etiquetas": [tipo_tabla, tipo_hist],
+                "detalle": [{"tipo": tipo_tabla, "tablas": [principal], "lineas": [lineas[0]]},
+                            {"tipo": tipo_hist, "tablas": [historico], "lineas": [lineas[1]]}],
+            })
+    if not grupos:
+        return []
+    vinetas = "; ".join(f"'{g['nombre']}': {g['detalle'][0]['tipo']} en {g['detalle'][0]['tablas'][0]} y "
+                        f"{g['detalle'][1]['tipo']} en {g['detalle'][1]['tablas'][0]}" for g in grupos)
+    sujeto = ("Se identificaron las siguientes columnas" if len(grupos) > 1
+              else "Se identificó la siguiente columna")
+    hallazgo = _hallazgo(
+        texto, primera, "TIPO_DISTINTO_CON_HISTORICO",
+        f"{sujeto} con distinto tipo de dato o tamaño entre la tabla y su histórico: {vinetas}. Se recomienda usar "
+        f"el mismo tipo y tamaño en ambas tablas, ya que el histórico guarda los mismos datos y un valor que entra en "
+        f"una puede fallar o cortarse al guardarse en la otra.",
+    )
+    hallazgo.grupos = grupos  # en pantalla, tabla «Nombre columna | Desglose de tipos» (como en las temporales)
+    hallazgo.lineas = [n for grupo in grupos for n in grupo["lineas"]]
+    return [hallazgo]
+
+
 # Reglas de la tabla (no de una columna): su elemento ya nombra la tabla.
 _REGLAS_DE_TABLA = {
     "CREATE_SIN_PARENTESIS", "TABLA_SIN_ESQUEMA", "TABLA_NOMBRE_NO_PASCALCASE", "TABLA_CON_PALABRA_OMITIBLE",
-    "TABLA_NOMBRE_CON_SIGLA", "TABLA_NOMBRE_MUY_LARGO",
+    "TABLA_NOMBRE_CON_SIGLA", "TABLA_NOMBRE_MUY_LARGO", "TABLA_NOMBRE_MAL_ESCRITO",
     "PK_FALTANTE", "PK_COMPUESTA", "PK_NO_CLUSTER",
 }
 

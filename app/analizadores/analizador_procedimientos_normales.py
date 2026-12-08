@@ -480,7 +480,7 @@ def _agrupar_tablas(texto: str, regla: str, casos: List[Tuple[int, str]], mensaj
     return hallazgo
 
 
-def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
+def _validar_nolock_tablas_pesadas(texto: str, limpio: str, es_script: bool = False) -> List[Hallazgo]:
     """
     En los procedimientos de negocio, al leer una tabla física sin WITH(NOLOCK):
     - tablas de consulta (constantes y productos): se pide agregarlo (CONSULTA_SIN_NOLOCK);
@@ -500,6 +500,14 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
     escrituras_fisicas = [(inicio, fin) for inicio, fin, objetivo in modificaciones
                           if not _objetivo_real(limpio[inicio:fin], objetivo).startswith(("#", "@"))]
     ctes = _nombres_de_cte(limpio)
+    # Solo scripts de datos: tablas físicas en las que el script INSERTA (posición del INSERT, nombre simple). Leerlas
+    # DESPUÉS del INSERT (el MAX del Id recién grabado, el IF NOT EXISTS de la siguiente constante) con NOLOCK traería
+    # filas sin confirmar de otras sesiones (usuaria, 7 dic., 62PSO2026_Constante: «INSERT INTO Seguridad.M_Contenedor
+    # …» y luego «SELECT MAX(nIdConten) FROM Seguridad.M_Contenedor»). Leerlas ANTES del INSERT sigue igual. En los
+    # procedimientos un INSERT no cuenta (ver _tablas_que_actualiza).
+    insertadas = [] if not es_script else [(insercion.start(), _nombre_simple(insercion.group(1)))
+                  for insercion in re.finditer(rf"(?<![\w@#$])INSERT\s+(?:INTO\s+)?({referencia})", limpio, re.IGNORECASE)
+                  if not insercion.group(1).lstrip().startswith(("#", "@"))]
     # Sin @, # ni $ delante: @From o @Join son variables, no la palabra FROM o JOIN (usuaria, 17 nov.: en
     # «SELECT @From AS cFrom» se leía la tabla física «AS»).
     for match in re.finditer(rf"(?<![\w@#$])(FROM|JOIN)\s+({referencia})", limpio, re.IGNORECASE):
@@ -523,6 +531,9 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str) -> List[Hallazgo]:
             continue
         # Tabla que este mismo procedimiento actualiza o borra (saldo, estado, correlativo): no se sugiere NOLOCK.
         if re.split(r"\s*\.\s*", tabla)[-1].strip("[]\"").lower() in actualizadas:
+            continue
+        # Tabla que el script lee después de insertar en ella: no se sugiere NOLOCK.
+        if any(posicion < match.start() and nombre == _nombre_simple(tabla) for posicion, nombre in insertadas):
             continue
         destino = consultas if _es_tabla_de_consulta(set(_palabras_del_nombre(tabla))) else por_evaluar
         destino.append((match.start(2), tabla))
@@ -1997,10 +2008,9 @@ def _validar_envio_correo(texto: str, limpio: str) -> List[Hallazgo]:
         hallazgos.append(_hallazgo(
             texto, match.start(), "ENVIO_CORREO_DESDE_BD",
             f"Se identificó un envío de correo desde la base de datos ({_limpiar_nombre(match.group(0))}). "
-            f"Se recomienda retirar el envío de correo del procedimiento y hacerlo desde la aplicación, ya que "
-            f"depende de la "
-            f"configuración de Database Mail, puede dejar la transacción esperando y expone información "
-            f"fuera del sistema.",
+            f"Se recomienda retirar el envío de correos desde la base de datos y evaluar alternativas para "
+            f"gestionarlo desde la aplicación, ya que no es una responsabilidad propia de la base de datos y "
+            f"genera dependencia de Database Mail.",
         ))
     return hallazgos
 
@@ -2317,7 +2327,7 @@ def _validar_temporales_sin_crear(texto: str, limpio: str) -> List[Hallazgo]:
     return hallazgos
 
 
-def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -> List[Hallazgo]:
+def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False, es_script: bool = False) -> List[Hallazgo]:
     """
     Aplica exclusivamente las reglas de procedimientos normales. Si el
     procedimiento pertenece al motor de base de datos (es_del_motor), se le
@@ -2336,7 +2346,7 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False) -
     hallazgos.extend(_validar_temporales(texto_sql, limpio))
     hallazgos.extend(_validar_update_from_nolock(texto_sql, limpio))
     hallazgos.extend(_validar_modificacion_sin_where(texto_sql, limpio))
-    hallazgos.extend(_validar_nolock_tablas_pesadas(texto_sql, limpio))
+    hallazgos.extend(_validar_nolock_tablas_pesadas(texto_sql, limpio, es_script))
     hallazgos.extend(_validar_order_by_numerico(texto_sql, limpio))
     hallazgos.extend(_validar_cast_en_join(texto_sql, limpio))
     hallazgos.extend(_validar_sentencias(texto_sql, limpio))

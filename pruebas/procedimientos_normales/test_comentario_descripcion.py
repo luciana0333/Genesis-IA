@@ -31,6 +31,15 @@ NO_SE_MARCA = {
     "EXEC PARA": "--EXEC PARA GENERAR EL NUMERO DE MOVIMIENTO",
     "con tilde (SEGÚN)": "--UPDATE SEGÚN EL TIPO DE CUENTA",
     "en bloque": "/* UPDATE DE LAS CUENTAS APERTURADAS */",
+    # Variantes (usuaria, 7 dic.).
+    "con punto final": "--UPDATE EN LA TABLA TEMPORAL DE CUENTAS APERTURADAS.",
+    "con paréntesis": "--UPDATE EN LA TABLA TEMPORAL DE CUENTAS APERTURADAS (CTS)",
+    "con coma": "--UPDATE EN LA TABLA TEMPORAL DE CUENTAS APERTURADAS, PARA EL EXTORNO",
+    "con dos puntos": "--UPDATE DE CUENTAS: SOLO LAS ACTIVAS",
+    "UPDATE A LA": "--UPDATE A LA TABLA TEMPORAL",
+    "la palabra del español no va primero": "--UPDATE TABLA TEMPORAL DE CUENTAS APERTURADAS",
+    "con un número": "--INSERT EN LAS 3 TABLAS DE MOVIMIENTOS",
+    "INSERT Y UPDATE": "--INSERT Y UPDATE DE LAS CUENTAS DEL LOTE",
 }
 
 SE_MARCA = {
@@ -43,6 +52,16 @@ SE_MARCA = {
     "palabra del español pero con código": "--SELECT DE.cCtaCod FROM dbo.T DE",
     "en bloque con código": "/* UPDATE dbo.T SET b = 1 */",
     "SELECT * (signo de código)": "--SELECT * FROM dbo.T",
+    # Siguen siendo código (usuaria, 7 dic.).
+    "UPDATE de una temporal": "--UPDATE #CuentasAperturadas",
+    "sin palabras del español": "--UPDATE CUENTAS APERTURADAS",
+    "alias de una letra": "--SELECT A, B",
+    "DELETE de una letra": "--DELETE A",
+    "función con paréntesis": "--SELECT ISNULL(nSaldo, 0) DE",
+    "tabla.columna con palabra del español": "--SELECT T.cCtaCod DE LA TABLA",
+    "palabra del español y FROM": "--SELECT nSaldo DE FROM Producto",
+    "TRUNCATE de una tabla": "--TRUNCATE TABLE CUENTAS",
+    "EXEC de un PA sin esquema": "--EXEC PA_Cuentas_Sel_Datos",
 }
 
 

@@ -8,6 +8,8 @@ import {
   TablaColumnasSinCollate, collateEnTabla, esCollateEnCajitas, introCollate, tituloDeColumnas,
 } from './TablaColumnasSinCollate';
 import { TablaNumeroConTexto, esTablaNumeroConTexto } from './TablaNumeroConTexto';
+import { TablaDatoCortado, esTablaDatoCortado } from './TablaDatoCortado';
+import { TablaInsertSinColumnas, esTablaInsertSinColumnas } from './TablaInsertSinColumnas';
 
 // Observaciones que se muestran en cajitas (solo los nombres), desde cuántos casos: NOLOCK desde 3 (opción A, 8 nov.);
 // «Validar tabla temporal sin crear» con más de 3 (opción A, 21 nov.).
@@ -173,7 +175,11 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
   const tablaCollate = !tablaTipos && collateEnTabla(hallazgo);
   // «Comparación de columna numérica con texto» desde 4: Columna | Tipo | Se compara con (usuaria, 7 dic.).
   const tablaNumero = esTablaNumeroConTexto(hallazgo);
-  const enTabla = tablaTipos || tablaCollate || tablaNumero;
+  // «Dato que se corta en una variable más chica» con varios casos: Dato de origen | Se guarda en | Tamaño (7 dic.).
+  const tablaDatoCortado = esTablaDatoCortado(hallazgo);
+  // «INSERT sin columnas» de un script con varios INSERT: Tabla | Envía (usuaria, 7 dic.).
+  const tablaInsert = esTablaInsertSinColumnas(hallazgo);
+  const enTabla = tablaTipos || tablaCollate || tablaNumero || tablaDatoCortado || tablaInsert;
   // Si el texto no presenta la lista («…las siguientes…:»), sobre la tabla va su primera oración: el detalle ya está
   // en la tabla (ALTER, «Validar documentación existente»; texto de la usuaria, 20 nov.).
   // COLLATE en tabla con 1 o 2 tablas (el mensaje nombra cada columna): su propia frase (usuaria, 7 dic.).
@@ -203,7 +209,11 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
           <p className="finding-message">{intro || introTabla}</p>
         )}
         {enTabla ? (
-          tablaNumero
+          tablaInsert
+            ? <TablaInsertSinColumnas grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
+            : tablaDatoCortado
+            ? <TablaDatoCortado grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
+            : tablaNumero
             ? <TablaNumeroConTexto grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
             : tablaTipos
             ? <TablaTiposColumnas grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
@@ -316,6 +326,9 @@ function tituloDelError(hallazgo) {
  * rojo de marca y el mismo espacio de la línea de la idea 7: a la izquierda el veredicto con el corte diagonal del
  * encabezado; a la derecha el error real y la acción.
  */
+// Críticos del validador con los que el procedimiento sí se crea, pero falla al ejecutarse.
+const CRITICOS_AL_EJECUTAR = new Set(['TEXTO_MAS_NUMERO']);
+
 function AvisoBloqueo({ criticos, enValidador, onVer }) {
   const [primero] = criticos;
   const mas = criticos.length - 1;
@@ -390,8 +403,11 @@ export function PanelHallazgos({
     setSeccion('tabla');
   };
   const activos = origen === 'validador' ? delValidador : hallazgos;
+  // El aviso «No se puede crear» es solo para lo que SQL Server no deja crear. Lo crítico que sí se crea y falla al
+  // ejecutarse (texto + número, usuaria 7 dic.) queda como crítico en la lista del validador, sin ese aviso.
   const criticosValidador = conOrigenes
-    ? delValidador.filter((hallazgo) => normalizarSeveridad(hallazgo.severidad) === 'critico')
+    ? delValidador.filter((hallazgo) => normalizarSeveridad(hallazgo.severidad) === 'critico'
+      && !CRITICOS_AL_EJECUTAR.has(hallazgo.regla))
     : [];
 
   // Si hay hallazgos de los índices o del esquema (Tablas), se separan en pestañas «Tabla | Índices | Esquema».

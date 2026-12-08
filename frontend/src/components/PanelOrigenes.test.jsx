@@ -67,6 +67,41 @@ describe('PanelHallazgos · pestañas «Buenas prácticas» y «Validador SQL Se
     expect(within(screen.getByRole('alert')).queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('un crítico que se crea pero falla al ejecutarse no dice «No se puede crear» (usuaria, 7 dic.)', () => {
+    const textoMasNumero = {
+      regla: 'TEXTO_MAS_NUMERO', severidad: 'critico', linea: 70,
+      mensaje: "Se identificó que se une un texto con un valor numérico sin convertirlo ('x: ' + ERROR_LINE()). "
+        + 'Se recomienda convertir el valor numérico con CAST(… AS VARCHAR(n)) o usar CONCAT.',
+    };
+    render(panel({ validacion: { disponible: true, alcance: 'completo', hallazgos: [textoMasNumero] } }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('«Dato que se corta» con varios casos va en tabla (usuaria, 7 dic.)', async () => {
+    const usuario = userEvent.setup();
+    const datoCortado = {
+      regla: 'DATO_CORTADO_EN_VARIABLE', severidad: 'alto', linea: 109, lineas: [109, 110],
+      mensaje: 'Se identificaron 2 datos que pueden cortarse al guardarse en una variable más chica: la columna '
+        + 'nConsEquivalente de @CATALOGOS (VARCHAR(4000)) en @cCodigoTipoRol (VARCHAR(3)) y la columna nConsEquivalente '
+        + 'de @CATALOGOS (VARCHAR(4000)) en @cCodigoFuente (VARCHAR(3)). Se recomienda validar que cada dato no supere '
+        + 'el tamaño de su variable, ya que si lo supera SQL Server lo corta sin mostrar error.',
+      grupos: [
+        { nombre: '@CATALOGOS.nConsEquivalente → @cCodigoTipoRol', tipo: 'Dato', origen: '@CATALOGOS.nConsEquivalente', variable: '@cCodigoTipoRol', tipoOrigen: 'VARCHAR(4000)', tipoVariable: 'VARCHAR(3)', lineas: [109] },
+        { nombre: '@CATALOGOS.nConsEquivalente → @cCodigoFuente', tipo: 'Dato', origen: '@CATALOGOS.nConsEquivalente', variable: '@cCodigoFuente', tipoOrigen: 'VARCHAR(4000)', tipoVariable: 'VARCHAR(3)', lineas: [110] },
+      ],
+    };
+    render(panel({ validacion: { disponible: true, alcance: 'completo', hallazgos: [datoCortado] } }));
+    await usuario.click(screen.getByRole('tab', { name: /Validador SQL Server/ }));
+    const tabla = screen.getByRole('table');
+    expect(within(tabla).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Dato de origen', 'Se guarda en', 'Tamaño']);
+    expect(within(tabla).getAllByRole('row').slice(1).map((f) => f.textContent)).toEqual([
+      '@CATALOGOS.nConsEquivalente@cCodigoTipoRolVARCHAR(4000) → VARCHAR(3)',
+      '@CATALOGOS.nConsEquivalente@cCodigoFuenteVARCHAR(4000) → VARCHAR(3)',
+    ]);
+    expect(screen.getByText('Se identificaron 2 datos que pueden cortarse al guardarse en una variable más chica:')).toBeInTheDocument();
+    expect(screen.getByText('2 casos')).toBeInTheDocument();
+  });
+
   it('cuenta los errores que impiden ejecutar', () => {
     render(panel({ validacion: { disponible: true, alcance: 'completo', hallazgos: [SINTAXIS, { ...SINTAXIS, linea: 20 }, { ...SINTAXIS, linea: 30 }] } }));
     expect(screen.getByRole('alert')).toHaveTextContent('Línea 10 · y 2 errores más · corregirlo primero');

@@ -62,6 +62,17 @@ class TestNomenclaturaTabla(unittest.TestCase):
                         if h.regla == "TABLA_NOMBRE_NO_ESTANDAR")
         self.assertIn("(ej.: Cliente)", hallazgo.mensaje)
 
+    def test_sin_ejemplo_si_no_se_puede_separar_el_nombre(self):
+        """Usuaria, 7 dic.: si Genesis no puede armar el nombre sugerido, da la observación sin ejemplo (antes se
+        caía el módulo con error 500)."""
+        hallazgo = next(h for h in verificar_diccionario_tablas("CREATE TABLE dbo.tb_xqzw (nId INT NOT NULL);", "")
+                        if h.regla == "TABLA_NOMBRE_NO_ESTANDAR")
+        self.assertTrue(hallazgo.mensaje.endswith("ya que es la nomenclatura del manual."), hallazgo.mensaje)
+        self.assertNotIn("ej.:", hallazgo.mensaje)
+        for nombre in ("dbo.T", "dbo.CLIENTEQX", "dbo.clientexq"):
+            with self.subTest(nombre=nombre):
+                verificar_diccionario_tablas(f"CREATE TABLE {nombre} (nId INT NOT NULL);", "")  # no se cae
+
     def test_alter_no_revisa_el_nombre(self):
         self.assertEqual(reglas_nombre_tabla("ALTER", "dbo.TB_Cliente"), [])
 

@@ -120,23 +120,52 @@ def _validar_tablas_sin_esquema(texto: str, limpio: str) -> List[Hallazgo]:
 
 
 def _validar_insert_sin_columnas(texto: str, limpio: str) -> List[Hallazgo]:
-    hallazgos = []
+    """
+    Todos los INSERT sin columnas en UNA observación (usuaria, 7 dic.: «no debe haber observaciones duplicadas»,
+    62PSO2026_Constante salía en dos tarjetas). Con uno, el texto de siempre; con varios, una fila por tabla en la
+    pantalla (Tabla | Envía) y «Ver en el código» pasa por cada INSERT.
+    """
+    casos = []  # (posición, tabla, qué envía, origen)
     for insert in _INSERT_SIN_COLUMNAS.finditer(limpio):
         nombre = _limpio(insert.group("nombre"))
         if nombre.startswith(("#", "@")) or insert.group("siguiente") == "(":
             continue  # temporal, variable de tabla o ya trae la lista de columnas
         siguiente = insert.group("siguiente").upper()
         valores = _cantidad_de_valores(limpio, insert) if siguiente == "VALUES" else 0
-        envia = f" que envía {valores} {'valor' if valores == 1 else 'valores'}" if valores else ""
         origen = "VALUES" if siguiente == "VALUES" else "EXEC" if siguiente.startswith("EXEC") else "SELECT"
+        envia = f"{valores} {'valor' if valores == 1 else 'valores'}" if valores else origen
+        casos.append((insert.start(), nombre, envia, origen))
+    if not casos:
+        return []
+    if len(casos) == 1:
+        posicion, nombre, envia, origen = casos[0]
+        envia = f" que envía {envia}" if origen == "VALUES" and envia != origen else ""
         # «Se identificó …» (lo encontrado) y «Se recomienda …» (el qué hacer), como el resto de mensajes (usuaria, 1 dic.).
-        hallazgos.append(_hallazgo(
-            texto, insert.start(), "SCRIPT_INSERT_SIN_COLUMNAS",
+        return [_hallazgo(
+            texto, posicion, "SCRIPT_INSERT_SIN_COLUMNAS",
             f"Se identificó un INSERT a {nombre}{envia} sin indicar sus columnas. Se recomienda indicarlas "
             f"(ej.: INSERT INTO {nombre} (columna1, columna2, …) {origen} …), ya que así cada valor va a su columna "
             f"aunque la tabla cambie.",
-        ))
-    return hallazgos
+        )]
+    por_tabla: Dict[str, Dict] = {}
+    for posicion, nombre, envia, _ in casos:
+        fila = por_tabla.setdefault(nombre.lower(), {"nombre": nombre, "tipo": "Tabla", "lineas": [], "etiquetas": [],
+                                                     "envia": []})
+        fila["lineas"].append(_linea(texto, posicion))
+        fila["etiquetas"].append(envia)
+        if envia not in fila["envia"]:
+            fila["envia"].append(envia)
+    filas = list(por_tabla.values())
+    detalle = "; ".join(f"{fila['nombre']} ({', '.join(fila['envia'])})" for fila in filas)
+    hallazgo = _hallazgo(
+        texto, casos[0][0], "SCRIPT_INSERT_SIN_COLUMNAS",
+        f"Se identificaron {len(casos)} INSERT sin indicar sus columnas: {detalle}. Se recomienda indicarlas en cada "
+        f"INSERT (ej.: INSERT INTO {filas[0]['nombre']} (columna1, columna2, …) VALUES …), ya que así cada valor va a "
+        f"su columna aunque la tabla cambie.",
+    )
+    hallazgo.grupos = filas
+    hallazgo.lineas = [n for fila in filas for n in fila["lineas"]]
+    return [hallazgo]
 
 
 def _cantidad_de_valores(limpio: str, insert: re.Match) -> int:
@@ -212,7 +241,7 @@ def _del_script(hallazgo: Hallazgo) -> Hallazgo:
 def verificar_script(texto_sql: str) -> List[Hallazgo]:
     texto = texto_sql or ""
     limpio = _tapar(_tapar(texto, _COMENTARIOS), _TEXTOS)
-    hallazgos = [_del_script(h) for h in verificar_procedimiento_normal(texto)
+    hallazgos = [_del_script(h) for h in verificar_procedimiento_normal(texto, es_script=True)
                  if h.regla not in _NO_APLICA and not h.regla.startswith(_NO_APLICA_PREFIJOS)]
     hallazgos += _validar_rollback(texto, limpio)
     hallazgos += _validar_sin_transaccion(texto, limpio)

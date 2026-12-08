@@ -57,6 +57,10 @@ CASOS = [
     ('varias filas ok agregado', 'DECLARE @n INT\nSELECT @n = COUNT(*) FROM #V\nSELECT @n', None),
     ('NOT IN', 'SELECT a FROM dbo.T WHERE a NOT IN (SELECT b FROM dbo.U)', 'NOT_IN_SUBCONSULTA'),
     ('NOT IN ok lista', 'SELECT a FROM dbo.T WHERE a NOT IN (1, 2)', None),
+    # STRING_SPLIT nunca devuelve NULL: NOT IN no tiene el riesgo (FluCredAprb_InsDatos_SP, 7 dic.).
+    ('NOT IN ok STRING_SPLIT', "SELECT a FROM dbo.T WHERE a NOT IN (SELECT x.value FROM STRING_SPLIT((SELECT c FROM dbo.K WHERE n = 6994), ',') x)", None),
+    ('NOT IN ok string_split variable', "DECLARE @c VARCHAR(50) = '1,2'\nSELECT a FROM dbo.T WHERE a NOT IN (SELECT value FROM string_split(@c, ','))", None),
+    ('NOT IN tabla con STRING_SPLIT', "SELECT a FROM dbo.T WHERE a NOT IN (SELECT u.b FROM dbo.U u JOIN STRING_SPLIT('1,2', ',') s ON s.value = u.c)", 'NOT_IN_SUBCONSULTA'),
     ('TOP sin ORDER', 'SELECT TOP 1 a FROM dbo.T', 'TOP_SIN_ORDER_BY'),
     ('TOP ok ORDER', 'SELECT TOP 1 a FROM dbo.T ORDER BY a', None),
     ('TOP ok EXISTS', 'IF EXISTS (SELECT TOP 1 1 FROM dbo.T) SELECT 1', None),
