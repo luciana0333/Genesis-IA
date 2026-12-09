@@ -36,7 +36,7 @@ function contarLineas(texto) {
  * cada clave nueva desplaza el código hasta esa línea y deja el cursor ahí.
  */
 export function EditorCodigo({
-  id, valor, onCambiar, filas = 12, placeholder, etiquetaAccesible, marcadas = [], enfocar = null,
+  id, valor, onCambiar, onPegar, filas = 12, placeholder, etiquetaAccesible, marcadas = [], enfocar = null,
 }) {
   const numeracionRef = useRef(null);
   const resaltadoRef = useRef(null);
@@ -132,6 +132,7 @@ export function EditorCodigo({
               onCambiar(evento.target.value);
               actualizarLineaActiva(evento);
             }}
+            onPaste={onPegar}
             onSelect={actualizarLineaActiva}
             onBlur={() => setLineaActiva(null)}
             onScroll={sincronizarDesplazamiento}

@@ -802,14 +802,23 @@ END"""
                         + ["SELECT 1 FROM #D D WHERE D.cOpeCod IN ('100917')"])
         hallazgos = [h for h in verificar_procedimiento_normal(sql) if h.regla == "IN_CON_UN_SOLO_VALOR"]
         self.assertEqual(len(hallazgos), 1)
+        # Varios casos en tabla (usuaria, 8 dic.): el texto no repite la lista ni un número que no cuadre con la tabla.
         self.assertEqual(
             hallazgos[0].mensaje,
-            "Se identificaron 5 casos del uso de los operadores IN y NOT IN para comparar un único valor en "
-            "C.Cod_Emp NOT IN ('00108') y D.cOpeCod IN ('100917'). Se recomienda reemplazar IN por = y NOT IN por <>, "
-            "ya que se está comparando un solo valor. Estos operadores son más apropiados para comparar múltiples "
-            "valores (ej.: C.Cod_Emp <> '00108' y D.cOpeCod = '100917').",
+            "Se identificó el uso de los operadores IN y NOT IN para comparar un único valor en las siguientes "
+            "columnas. Se recomienda reemplazar IN por = y NOT IN por <>, ya que se está comparando un solo valor. "
+            "Estos operadores son más apropiados para comparar múltiples valores (ej.: C.Cod_Emp <> '00108' y "
+            "D.cOpeCod = '100917').",
+        )
+        self.assertEqual(
+            [(g["nombre"], g["operador"], g["cambiarPor"], g["valores"], g["lineas"]) for g in hallazgos[0].grupos],
+            [("C.Cod_Emp", "NOT IN", "<>", ["'00108'"], [1, 2, 3, 4]), ("D.cOpeCod", "IN", "=", ["'100917'"], [5])],
         )
         self.assertEqual(hallazgos[0].lineas, [1, 2, 3, 4, 5])
+        # La misma columna con IN y con NOT IN: dos filas con nombre distinto (el recorrido necesita nombres únicos).
+        mixto = "SELECT 1 FROM #C C WHERE C.x IN (1)" + chr(10) + "SELECT 1 FROM #C C WHERE C.x NOT IN (2)"
+        grupos = next(h.grupos for h in verificar_procedimiento_normal(mixto) if h.regla == "IN_CON_UN_SOLO_VALOR")
+        self.assertEqual([g["nombre"] for g in grupos], ["C.x IN", "C.x NOT IN"])
         # Un solo operador repetido: una frase, con su reemplazo.
         solo_not_in = "\n".join(["SELECT 1 FROM #C C WHERE C.Cod_Emp NOT IN ('00108')"] * 3)
         mensaje = next(h.mensaje for h in verificar_procedimiento_normal(solo_not_in) if h.regla == "IN_CON_UN_SOLO_VALOR")

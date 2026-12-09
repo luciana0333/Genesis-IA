@@ -4,6 +4,7 @@ import { NOMBRE_OBJETO_INICIAL } from '../../config/ejemplos';
 import { REVISIONES, construirSolicitud } from '../../config/revisiones';
 import { useSolicitudCancelable } from '../../hooks/useSolicitudCancelable';
 import { contarPorSeveridad } from '../../utils/hallazgos';
+import { agregarIndices, avisoIndicesMovidos, separarIndices } from '../../utils/separarIndices';
 
 const RESULTADO_INICIAL = { estado: 'inicial', hallazgos: [], mensaje: '' };
 
@@ -40,7 +41,25 @@ export function useAuditoria(tipoInicial, traspaso = null) {
     }
     : camposDeEjemplo(tipoInicial, { objetoNombre: NOMBRE_OBJETO_INICIAL, esDbcmaica: false, esDelMotor: false })));
   const [resultado, setResultado] = useState(RESULTADO_INICIAL);
+  // «Se movieron N índices a la cajita Índices» (Tablas: el script completo pegado en la cajita de la tabla).
+  const [avisoIndices, setAvisoIndices] = useState('');
   const { ejecutar, cancelar } = useSolicitudCancelable();
+
+  /**
+   * En Tablas, los CREATE INDEX que vinieron dentro del script de la tabla pasan a la cajita Índices (usuaria, 7 dic.).
+   * Devuelve los campos como quedan, o null si no había nada que mover.
+   */
+  const separarIndicesDe = useCallback((camposActuales, tipo = tipoRevision) => {
+    if (!REVISIONES[tipo].indices) return null;
+    const separado = separarIndices(camposActuales.sqlObject);
+    if (!separado) return null;
+    setAvisoIndices(avisoIndicesMovidos(separado.cantidad));
+    return {
+      ...camposActuales,
+      sqlObject: separado.tabla,
+      indicesScript: agregarIndices(camposActuales.indicesScript, separado.indices),
+    };
+  }, [tipoRevision]);
 
   const actualizarCampo = useCallback((nombre, valor) => {
     setCampos((actuales) => ({ ...actuales, [nombre]: valor }));
@@ -49,6 +68,7 @@ export function useAuditoria(tipoInicial, traspaso = null) {
   const cambiarTipo = useCallback((nuevoTipo) => {
     setTipoRevision(nuevoTipo);
     setCampos((actuales) => camposDeEjemplo(nuevoTipo, actuales));
+    setAvisoIndices('');
   }, []);
 
   /** Ajusta el tipo sin tocar lo escrito (detección automática del SQL). */
@@ -66,13 +86,18 @@ export function useAuditoria(tipoInicial, traspaso = null) {
       objetoNombre: '', sqlObject: '', dictScript: '', indicesScript: '', esquemaScript: '', esDbcmaica: false, esDelMotor: false,
     });
     setResultado(RESULTADO_INICIAL);
+    setAvisoIndices('');
   }, [cancelar]);
 
   /**
    * Revisa los campos actuales, o los indicados (p. ej. el ejemplo recién cargado).
    * `sinDiccionario`: el usuario confirmó revisar aunque no pegó el diccionario.
    */
-  const revisar = useCallback(async (camposARevisar = campos, { sinDiccionario = false } = {}) => {
+  const revisar = useCallback(async (camposPedidos = campos, { sinDiccionario = false } = {}) => {
+    // Si se escribió a mano (sin pegar) un CREATE INDEX en la cajita de la tabla, se separa ahora.
+    const separados = separarIndicesDe(camposPedidos);
+    if (separados) setCampos(separados);
+    const camposARevisar = separados ?? camposPedidos;
     // En Tablas basta con los índices (de una tabla que ya existe) o con el esquema, que llega aparte.
     const soloIndices = REVISIONES[tipoRevision].indices
       && ((camposARevisar.indicesScript ?? '').trim() || (camposARevisar.esquemaScript ?? '').trim());
@@ -104,7 +129,7 @@ export function useAuditoria(tipoInicial, traspaso = null) {
       if (esCancelacion(error)) return;
       setResultado({ estado: 'error', hallazgos: [], mensaje: error.message });
     }
-  }, [campos, tipoRevision, ejecutar]);
+  }, [campos, tipoRevision, ejecutar, separarIndicesDe]);
 
   /** Carga la demo de la revisión y la revisa enseguida ("Ver ejemplo"). */
   const revisarEjemplo = useCallback(() => {
@@ -133,6 +158,9 @@ export function useAuditoria(tipoInicial, traspaso = null) {
     campos,
     resultado,
     conteo,
+    avisoIndices,
+    setAvisoIndices,
+    separarIndicesDe,
     actualizarCampo,
     cambiarTipo,
     ajustarTipo,

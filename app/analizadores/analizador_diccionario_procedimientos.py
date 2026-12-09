@@ -509,15 +509,22 @@ def _validar_nombre_procedimiento(
     nombre_proc: str,
     texto_diccionario: str
 ) -> List[Hallazgo]:
-    """El @level1name debe coincidir exactamente con el nombre real."""
+    """El @level1name debe coincidir exactamente con el nombre real. Una observación por nombre escrito, con todas
+    sus líneas (usuaria, 7 dic., PRB03: salían «7 observaciones» por dos nombres mal escritos)."""
     hallazgos = []
+    por_valor: Dict[str, Hallazgo] = {}
     for pos, args in llamadas:
         if "level1name" in args and actual().tipo_sql in args.get("level1type", "").upper():
             valor = _limpiar_valor(args["level1name"])
             # Vacío (N'') no es «no coincide»: lo marca _validar_nombres_vacios.
             if valor and valor.lower() != nombre_proc.lower():
-                hallazgos.append(Hallazgo(
-                    linea=_numero_linea(texto_diccionario, pos),
+                linea = _numero_linea(texto_diccionario, pos)
+                if valor.lower() in por_valor:
+                    previo = por_valor[valor.lower()]
+                    previo.lineas = sorted(set((getattr(previo, "lineas", None) or [previo.linea]) + [linea]))
+                    continue
+                hallazgos.append(con_elemento(Hallazgo(
+                    linea=linea,
                     origen=OrigenAnalisis.DICCIONARIO,
                     severidad=Severidad.ALTO,
                     regla="NOMBRE_NO_COINCIDE",
@@ -525,7 +532,8 @@ def _validar_nombre_procedimiento(
                             f"se llama '{nombre_proc}'. Corregir el nombre en el diccionario por "
                             f"'{nombre_proc}', ya que no coincide con el nombre {actual().del_} y "
                             f"la documentación quedaría en un objeto que no existe."
-                ))
+                ), f"Nombre '{valor}': corregir por '{nombre_proc}'"))
+                por_valor[valor.lower()] = hallazgos[-1]
     return hallazgos
 
 
@@ -798,6 +806,12 @@ def _plantillas_agrupadas() -> Dict[str, Tuple[str, str]]:
             f"parámetros documentados con un nombre que no existe en {o.el}",
             "Corregir el nombre de cada parámetro en el diccionario, ya que SQL Server no encuentra esos "
             "parámetros y el script del diccionario falla.",
+        ),
+        # Varios procedimientos documentados con otro nombre: una observación con cada cambio (usuaria, 7 dic., PRB03).
+        "NOMBRE_NO_COINCIDE": (
+            f"nombres del diccionario que no coinciden con {o.el}",
+            f"Corregir cada nombre en el diccionario como se indica, ya que no coincide con el nombre {o.del_} y "
+            f"la documentación quedaría en un objeto que no existe.",
         ),
         **_PLANTILLAS_COMUNES,
     }

@@ -603,9 +603,11 @@ def _or(h: Dict) -> Partes:
 
 
 def _union_sin_all(h: Dict) -> Partes:
+    # Validar, no obligar (usuaria, 8 dic., PRB04): el UNION puede ser a propósito para quitar duplicados (p. ej. el
+    # resultado va a una temporal con PRIMARY KEY). Texto aprobado por la usuaria.
     return ("Se identificó un UNION sin ALL.",
-            "Se recomienda usar UNION ALL si no puede haber filas repetidas entre las consultas, ya que UNION ordena "
-            "y compara todo el resultado para quitar duplicados.")
+            "Se recomienda validar si se requiere quitar filas repetidas; de no ser así, usar UNION ALL, ya que "
+            "UNION compara todo el resultado para eliminar duplicados y es más lento.")
 
 
 def _distinct(h: Dict) -> Partes:

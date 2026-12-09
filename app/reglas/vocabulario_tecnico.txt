@@ -105,3 +105,9 @@ pre
 amazon
 textract
 bucket
+# Términos de AWS y de arquitectura (usuaria, 7 dic., PRB03 89PSA2026: «servicio BEDROCK», «patrón outbox»,
+# columna cRequestHash sugería «cRepuestoHash»).
+bedrock
+outbox
+request
+hash
