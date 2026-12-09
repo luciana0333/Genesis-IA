@@ -385,7 +385,7 @@ def _validar_select_estrella_en_exists(texto: str, limpio: str) -> List[Hallazgo
 
 def _validar_comentarios_codigo(texto: str) -> List[Hallazgo]:
     """«Código comentado sin uso»: una sola observación con sus líneas y el texto de la usuaria (8 nov.)."""
-    agrupado = codigo_comentado_agrupado(texto, lambda posicion: _linea(texto, posicion))
+    agrupado = codigo_comentado_agrupado(texto, lambda posicion: _linea(texto, posicion), opciones_set=True)
     if not agrupado:
         return []
     posicion, mensaje, lineas = agrupado

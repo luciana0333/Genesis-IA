@@ -135,15 +135,27 @@ def _es_descripcion(comentario: str) -> bool:
     return False
 
 
-def comentarios_con_codigo(texto: str, bloque_con_if: bool = False) -> List[int]:
+# «--SET NOCOUNT ON» / «--SET NOCOUNT OFF» y las demás opciones SET con ON/OFF, solos en la línea (usuaria, 9 dic.,
+# PRB07 RIESGOS.Pa_Sel_Rep4A). «-- SET NOCOUNT ON para que no …» es una explicación: no entra. Procedimientos y
+# Reportes (aprobado por la usuaria para los dos, 9 dic.).
+_OPCION_SET = re.compile(
+    r"--\s*SET\s+(?:NOCOUNT|XACT_ABORT|ANSI_NULLS|ANSI_WARNINGS|ANSI_PADDING|QUOTED_IDENTIFIER|ARITHABORT"
+    r"|IMPLICIT_TRANSACTIONS|CONCAT_NULL_YIELDS_NULL)\s+(?:ON|OFF)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def comentarios_con_codigo(texto: str, bloque_con_if: bool = False, opciones_set: bool = False) -> List[int]:
     """Posiciones de los comentarios que contienen código SQL (sin las variables de prueba ni el EXEC de ejemplo).
-    bloque_con_if: también «/* IF (…) … */» (hoy solo Procedimientos)."""
+    bloque_con_if: también «/* IF (…) … */» (hoy solo Procedimientos).
+    opciones_set: también «--SET NOCOUNT ON» (Procedimientos y Reportes)."""
     bloque = _CODIGO_EN_BLOQUE_CON_IF if bloque_con_if else _CODIGO_EN_BLOQUE
     procedimiento = nombre_del_procedimiento(texto)
     posiciones = []
     for posicion, comentario in _comentarios(texto):
         patron = _CODIGO_EN_LINEA if comentario.startswith("--") else bloque
-        if not patron.match(comentario.rstrip()) or _es_descripcion(comentario):
+        es_opcion = opciones_set and comentario.startswith("--") and _OPCION_SET.match(comentario.rstrip())
+        if not (patron.match(comentario.rstrip()) or es_opcion) or _es_descripcion(comentario):
             continue
         if es_bloque_de_prueba(texto, posicion, procedimiento):
             continue
@@ -158,9 +170,10 @@ QUE_HACER_CODIGO_COMENTADO = (
 )
 
 
-def codigo_comentado_agrupado(texto: str, linea_de, bloque_con_if: bool = False) -> Optional[Tuple[int, str, List[int]]]:
+def codigo_comentado_agrupado(texto: str, linea_de, bloque_con_if: bool = False,
+                              opciones_set: bool = False) -> Optional[Tuple[int, str, List[int]]]:
     """Una sola observación con todas las líneas comentadas: (posición, mensaje, líneas) o None."""
-    posiciones = comentarios_con_codigo(texto, bloque_con_if)
+    posiciones = comentarios_con_codigo(texto, bloque_con_if, opciones_set)
     if not posiciones:
         return None
     lineas = sorted({linea_de(posicion) for posicion in posiciones})

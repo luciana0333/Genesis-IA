@@ -97,6 +97,30 @@ def _consulta_tipo(tabla: str, columna: str) -> str:
             f"WHERE {filtro_esquema}TABLE_NAME = '{nombre}' AND COLUMN_NAME = '{columna}'")
 
 
+_FUNCION_DE_TEXTO = re.compile(
+    r"\b(SUBSTRING|LEFT|RIGHT|LTRIM|RTRIM|TRIM|UPPER|LOWER|REPLACE|CONCAT|STUFF|FORMAT|CAST|CONVERT|TRY_CAST|TRY_CONVERT)\s*\(",
+    re.IGNORECASE)
+_TIPO_TEXTO = r"N?(?:VAR)?CHAR\b"
+
+
+def _alias_de_texto(limpio: str, columna: str) -> bool:
+    """La columna es el alias de una expresión de texto del script: «SUBSTRING(cs.cCtaContCod, 3, 1) nMoneda» en una
+    subconsulta. Ahí nMoneda es texto aunque empiece con n (usuaria, 9 dic., PRB06 pa_RiesgosAnexo15A)."""
+    for funcion in _FUNCION_DE_TEXTO.finditer(limpio):
+        apertura = funcion.end() - 1
+        contenido = _contenido(limpio, apertura)
+        nombre = funcion.group(1).upper()
+        if nombre in {"CAST", "TRY_CAST"} and not re.search(rf"\bAS\s+{_TIPO_TEXTO}\s*(?:\(|$)", contenido.strip(),
+                                                             re.IGNORECASE):
+            continue
+        if nombre in {"CONVERT", "TRY_CONVERT"} and not re.match(rf"\s*{_TIPO_TEXTO}", contenido, re.IGNORECASE):
+            continue
+        despues = limpio[apertura + len(contenido) + 2:]
+        if re.match(rf"\s*(?:AS\s+)?\[?{re.escape(columna)}\]?(?![\w$#])", despues, re.IGNORECASE):
+            return True
+    return False
+
+
 def _prefijo_numerico(columna: str, con_mayusculas: bool) -> bool:
     """nPrdEstado (n + mayúscula). Con `con_mayusculas`, también NPRDESTADO, todo en mayúsculas como en los PA antiguos
     (usuaria, 2 dic., dbo.CAPCARGOCTASAHORROS: «NPRDESTADO NOT IN ('1300','1400','1500')»; siempre para validar)."""
@@ -146,6 +170,8 @@ def numero_comparado_con_texto(
                     certeza = True
             if not certeza and not _prefijo_numerico(columna, con_mayusculas):
                 continue
+            if not certeza and (not alias or not tabla) and _alias_de_texto(limpio, columna):
+                continue  # alias de un SUBSTRING / CAST(... AS VARCHAR) de una subconsulta: es texto
             clave = (expresion.lower(), tuple(valores))
             if clave in vistos:
                 continue
