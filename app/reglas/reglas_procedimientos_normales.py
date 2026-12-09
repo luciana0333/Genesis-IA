@@ -31,6 +31,16 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         alcance="procedimiento",
         activo=True,
     ),
+    "CREATE_EN_PROCEDIMIENTO_EXISTENTE": ReglaDiccionario(
+        codigo="CREATE_EN_PROCEDIMIENTO_EXISTENTE",
+        nombre="Posible ALTER en lugar de CREATE",
+        severidad="bajo",
+        descripcion="Procedimiento con CREATE cuyo encabezado registra cambios posteriores a su creación (de hace más "
+                    "de 14 días): ya existe y podría ser un ALTER; si ya existe, el CREATE falla "
+                    "(usuaria, 9 dic.).",
+        alcance="procedimiento",
+        activo=True,
+    ),
     "CREATE_OR_ALTER": ReglaDiccionario(
         codigo="CREATE_OR_ALTER",
         nombre="Uso de CREATE OR ALTER",

@@ -94,7 +94,7 @@ GO
         self.assertIn("el procedimiento PA_Cliente_Sel_PorId se crea dos veces en el script.",
                       duplicado.mensaje)
         self.assertIn("CREATE PROCEDURE", duplicado.mensaje)
-        self.assertEqual(reglas(hallazgos).count("PARAMETRO_FALTANTE"), 1)
+        self.assertEqual(reglas(hallazgos).count("CREATE_SIN_DICCIONARIO"), 1)  # sin diccionario (usuaria, 9 dic.)
 
     def test_solo_encabezados_repetidos(self):
         encabezado = "CREATE PROCEDURE dbo.PA_Cliente_Sel_PorId\n    @nIdCliente INT\n\n"

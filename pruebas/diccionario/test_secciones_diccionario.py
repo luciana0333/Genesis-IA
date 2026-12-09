@@ -47,13 +47,13 @@ class TestSeccionesDiccionario(unittest.TestCase):
         self.assertEqual(hallazgos["PARAMETRO_FALTANTE"], (3, "objeto"))  # @cNombre, línea 3 del CREATE PROCEDURE
         self.assertEqual(hallazgos["DESCRIPCION_VACIA"], (3, "diccionario"))
 
-    def test_nombre_del_procedimiento_es_del_objeto(self):
+    def test_nombre_del_procedimiento_no_se_revisa_en_diccionarios(self):
+        """Usuaria, 9 dic.: el nombre del procedimiento (prefijo PA_, acción) lo revisa Procedimientos."""
         proc = PROCEDIMIENTO.replace("PA_Cliente_Sel_PorId", "ConsultarCliente")
         dic = DICCIONARIO_PROCEDIMIENTO.replace("PA_Cliente_Sel_PorId", "ConsultarCliente")
-        hallazgos = verificar_diccionario(proc, dic)
-        nomenclatura = [h for h in hallazgos if h.regla.startswith("PROCEDIMIENTO_")]
-        self.assertTrue(nomenclatura)
-        self.assertTrue(all(h.seccion == "objeto" and h.linea == 1 for h in nomenclatura))
+        reglas = {h.regla for h in verificar_diccionario(proc, dic)}
+        self.assertFalse(reglas & {"PROCEDIMIENTO_SIN_PREFIJO_PA", "PROCEDIMIENTO_NOMBRE_INCOMPLETO",
+                                   "PROCEDIMIENTO_SIN_ACCION", "PROCEDIMIENTO_ACCION_SIN_SEPARAR"})
 
     def test_agrupadas_conservan_cajita_y_lineas(self):
         tabla = TABLA.replace("    cApellido VARCHAR(50) NOT NULL\n", "    cApellido VARCHAR(50) NOT NULL,\n    cCorreo VARCHAR(50) NOT NULL\n")

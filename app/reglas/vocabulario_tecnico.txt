@@ -87,6 +87,20 @@ percapita
 moratorio
 moratorios
 moratorias
+# Centrales de riesgo y segmentos de crédito (9 dic., pruebas de calidad: «Equifax» sugería «Equidad», «Experian» → «Expedirían», «mypes»/«pymes» marcadas)
+equifax
+experian
+sentinel
+infocorp
+mype
+mypes
+pyme
+pymes
+# Riesgo cambiario (usuaria, 9 dic., PRB09 207PSN2026_DD_PA: sugería «cambiaría»).
+cambiario
+cambiaria
+cambiarios
+cambiarias
 # Lenguaje de la Caja: créditos coberturados por los fondos (usuaria, 28 nov.)
 coberturado
 coberturada

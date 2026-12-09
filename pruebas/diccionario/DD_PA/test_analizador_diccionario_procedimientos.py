@@ -20,16 +20,24 @@ class TestDiccionarioProcedimientos(unittest.TestCase):
         );
         """
 
-        hallazgos = verificar_diccionario(procedimiento, "")
-        reglas = [hallazgo.regla for hallazgo in hallazgos]
+        # Sin ningún diccionario adjunto: una sola observación (usuaria, 9 dic.).
+        [sin_diccionario] = verificar_diccionario(procedimiento, "")
+        self.assertEqual(sin_diccionario.regla, "CREATE_SIN_DICCIONARIO")
+        self.assertIn("CLICKTOPAY.PA_Cliente_Upd_Correo se crea (CREATE PROCEDURE) y no se adjuntó su diccionario",
+                      sin_diccionario.mensaje)
 
+        # Con un diccionario que no lo describe: «no documentado» y los parámetros que faltan.
+        hallazgos = verificar_diccionario(procedimiento, "EXEC sys.sp_addextendedproperty N'MS_Description', "
+                                          "N'Correo.', N'SCHEMA', N'CLICKTOPAY', N'PROCEDURE', N'PA_Cliente_Upd_Correo', "
+                                          "N'PARAMETER', N'@cCorreoElectronico'")
+        reglas = [hallazgo.regla for hallazgo in hallazgos]
         self.assertEqual(len(hallazgos), 2)
         self.assertIn("PROCEDIMIENTO_SIN_DESCRIPCION", reglas)
         # Los tres parámetros van en un solo hallazgo, con sus nombres.
         faltantes = [h for h in hallazgos if h.regla == "PARAMETRO_FALTANTE"]
         self.assertEqual(len(faltantes), 1)
-        self.assertIn("Se identificaron 3 parámetros sin documentar", faltantes[0].mensaje)
-        for nombre in ("@nClienteId", "@cCorreoElectronico", "@cUsuario"):
+        self.assertIn("Se identificaron 2 parámetros sin documentar", faltantes[0].mensaje)
+        for nombre in ("@nClienteId", "@cUsuario"):
             self.assertIn(nombre, faltantes[0].mensaje)
         self.assertIn("Se recomienda añadir los parámetros faltantes", faltantes[0].mensaje)
 

@@ -310,6 +310,12 @@ def leer_propiedades_extendidas(texto: str) -> List[LlamadaPropiedad]:
             operacion=coincidencia.group(1).lower(),
         )
         _leer_argumentos(limpio, coincidencia.end(), llamada, texto)
+        # Un nivel en NULL (sin comillas) es como no indicarlo: así lo entiende SQL Server y así lo escribe SSMS
+        # («Script as»: @level2type=NULL, @level2name=NULL en la descripción de la tabla o del procedimiento).
+        # Antes se leía como un tipo de nivel y la descripción no se reconocía (9 dic., pruebas de calidad).
+        for nivel in [n for n, v in llamada.argumentos.items()
+                      if n.startswith("level") and not v.entre_comillas and v.crudo.upper() == "NULL"]:
+            del llamada.argumentos[nivel]
         llamadas.append(llamada)
     return llamadas
 

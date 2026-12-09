@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analizarObjeto, esCancelacion, leerBitbucket } from '../../api/cliente';
 import { construirSolicitud } from '../../config/revisiones';
 import { contarPorSeveridad } from '../../utils/hallazgos';
-import { armarRevision, moduloDe, situacion } from './archivos';
+import { armarRevision, conDiccionarioFaltante, moduloDe, situacion } from './archivos';
 import { ENLACE_EJEMPLO, PR_EJEMPLO } from './ejemplo';
 import { leerEnlace } from './enlace';
 
@@ -77,16 +77,16 @@ export function useBitbucket() {
     setElecciones((actuales) => ({ ...actuales, [id]: modulo }));
   }, []);
 
-  const archivos = useMemo(() => cambio?.archivos ?? [], [cambio]);
+  const archivos = useMemo(() => conDiccionarioFaltante(cambio?.archivos ?? []), [cambio]);
 
   // Cada archivo con su situación (revisar, confirmar, sin reglas…) y, si se revisa, lo que se manda al módulo.
   const filas = useMemo(() => archivos.map((archivo) => {
     const eleccion = elecciones[archivo.id];
-    const modulo = moduloDe(archivo, eleccion);
+    const modulo = moduloDe(archivo, eleccion, archivos);
     return {
       archivo,
       eleccion,
-      situacion: situacion(archivo, eleccion),
+      situacion: situacion(archivo, eleccion, archivos),
       modulo,
       revision: modulo ? armarRevision(archivo, modulo, archivos) : null,
     };

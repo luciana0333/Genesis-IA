@@ -38,6 +38,7 @@ from app.analizadores.propiedades_extendidas import (
     descripcion_mal_escrita,
     leer_propiedades_extendidas,
 )
+from app.analizadores.firma_sql import fin_de_la_firma
 from app.modelos.hallazgo import Hallazgo, Severidad, OrigenAnalisis
 from app.reglas.reglas_diccionario_procedimientos import REGLAS_DICCIONARIO_PROCEDIMIENTOS
 
@@ -72,9 +73,14 @@ def extraer_parametros(texto_procedimiento: str) -> Set[str]:
     if not encabezado:
         return set()
     resto = limpio[encabezado.end():]
-    # Procedimiento: hasta su AS. Función: hasta RETURNS (RETURNS @Resultado TABLE … no es un parámetro).
-    fin = actual().fin_parametros.search(resto)
-    bloque = resto[:fin.start()] if fin else resto
+    # Procedimiento: hasta el AS de su cuerpo (no el de «@p AS INT»). Función: hasta RETURNS
+    # (RETURNS @Resultado TABLE … no es un parámetro).
+    if actual().tipo_sql == "PROCEDURE":
+        fin = fin_de_la_firma(resto)
+        bloque = resto[:fin] if fin is not None else resto
+    else:
+        fin = actual().fin_parametros.search(resto)
+        bloque = resto[:fin.start()] if fin else resto
     return set(re.findall(r"(?<![@\w])@\w+", bloque))
 
 
@@ -490,18 +496,28 @@ def _validar_alter_sin_diccionario(
     No asumimos error - pedimos validacion manual.
     """
     if tipo_sentencia == "ALTER" and not llamadas:
-        return [Hallazgo(
+        o = actual()
+        completo = _nombre_completo(esquema, nombre_proc)
+        # Un ALTER ya existe y puede estar documentado: se pide validar, no documentar (usuaria, 9 dic.).
+        hallazgo = Hallazgo(
             linea=1,
             origen=OrigenAnalisis.DICCIONARIO,
             severidad=Severidad.BAJO,
             regla="ALTER_SIN_DICCIONARIO",
             mensaje=(
-                f"Se detectó que {actual().el} {_nombre_completo(esquema, nombre_proc)} se modifica "
-                f"({actual().alter}), pero no se adjuntó su diccionario. Incluir la documentación de los "
-                f"parámetros que se agreguen o modifiquen, para mantener el diccionario actualizado."
+                f"Se observa que {o.el} {completo} se modifica ({o.alter}) y no se adjuntó su diccionario. "
+                f"Se recomienda validar que {o.el} y sus parámetros se encuentren documentados y, si se agrega "
+                f"algún parámetro nuevo, añadirlo al diccionario, ya que al ser {_un_existente(o)} puede que ya "
+                f"cuente con su documentación."
             )
-        )]
+        )
+        return [con_elemento(hallazgo, completo)]
     return []
+
+
+def _un_existente(o) -> str:
+    """«un procedimiento existente» / «una función existente»."""
+    return f"{o.un_nuevo.split()[0]} {o.nombre} existente"
 
 
 def _validar_nombre_procedimiento(
@@ -775,8 +791,14 @@ _REGLAS_DEL_OBJETO = {
 }
 _REGLAS_GENERALES = {
     "PROCEDIMIENTO_SIN_DESCRIPCION", "DESCRIPCION_PROCEDIMIENTO_VACIA", "VALIDAR_DOCUMENTACION_ALTER",
-    "ALTER_SIN_DICCIONARIO", "PARAMETRO_FALTANTE",
+    "ALTER_SIN_DICCIONARIO", "PARAMETRO_FALTANTE", "CREATE_SIN_DICCIONARIO",
 }
+
+def _solo_activas(hallazgos: List[Hallazgo]) -> List[Hallazgo]:
+    """Quita las reglas inactivas: las del nombre del objeto ya las revisa Procedimientos (usuaria, 9 dic.)."""
+    return [h for h in hallazgos
+            if h.regla not in REGLAS_DICCIONARIO_PROCEDIMIENTOS or REGLAS_DICCIONARIO_PROCEDIMIENTOS[h.regla].activo]
+
 
 # Reglas que, repetidas, se reportan una vez con la lista de elementos (según el objeto en revisión).
 def _plantillas_agrupadas() -> Dict[str, Tuple[str, str]]:
@@ -786,6 +808,19 @@ def _plantillas_agrupadas() -> Dict[str, Tuple[str, str]]:
             "parámetros sin documentar",
             f"Se recomienda añadir los parámetros faltantes al diccionario {o.del_}, cada uno "
             f"con su descripción, ya que todo parámetro de {o.un_nuevo} debe estar documentado.",
+        ),
+        "CREATE_SIN_DICCIONARIO": (
+            f"{o.plural} {'nuevas' if o.documentado.endswith('a') else 'nuevos'} que se crean ({o.create}) sin su "
+            f"diccionario",
+            f"Se recomienda adjuntar la documentación de cada {o.nombre} y de sus parámetros, ya que "
+            f"{o.todo_nuevo} debe estar {o.documentado}.",
+        ),
+        # Varios ALTER sin diccionario (35 en el lote 001): la lista y la recomendación una vez (usuaria, 9 dic.).
+        "ALTER_SIN_DICCIONARIO": (
+            f"{o.plural} que se modifican ({o.alter}) sin su diccionario",
+            f"Se recomienda validar que cada {o.nombre} y sus parámetros se encuentren documentados y, si se agrega "
+            f"algún parámetro nuevo, añadirlo al diccionario, ya que al ser {o.plural} existentes puede que ya "
+            f"cuenten con su documentación.",
         ),
         "VALIDAR_DOCUMENTACION_ALTER": (
             "parámetros que no se encuentran en el diccionario",
@@ -1046,6 +1081,7 @@ def _verificar_diccionario(
     )
     if duplicado:
         duplicado.seccion = "objeto"
+    sin_diccionario = not extraer_llamadas_extendedproperty(texto_diccionario)
     varios = por_objeto(texto_procedimiento, texto_diccionario, _encabezado(), _nombre_del_encabezado)
     if varios is None:
         # Si el diccionario documenta además otros procedimientos (que no vinieron en el script), se
@@ -1055,7 +1091,8 @@ def _verificar_diccionario(
         esquema, nombre_proc = extraer_esquema_y_nombre(texto_procedimiento)
         hallazgos = agrupar(
             juntar_ortografia(_juntar_validar_alter(_revisar_procedimiento(texto_procedimiento,
-                                                                            propio or texto_diccionario),
+                                                                            propio or texto_diccionario,
+                                                                            sin_diccionario),
                                                     _nombre_completo(esquema, nombre_proc or "")),
                               ACCION_ORTOGRAFIA),
             _plantillas_agrupadas(),
@@ -1065,7 +1102,7 @@ def _verificar_diccionario(
     else:
         hallazgos = []
         for nombre, texto, diccionario in varios:
-            for hallazgo in _revisar_procedimiento(texto, diccionario):
+            for hallazgo in _revisar_procedimiento(texto, diccionario, sin_diccionario):
                 hallazgo.objeto = nombre
                 hallazgos.append(hallazgo)
         hallazgos = _validar_alter_en_tabla(hallazgos, {nombre: texto for nombre, texto, _ in varios})
@@ -1285,8 +1322,29 @@ def diccionario_por_procedimiento(texto_procedimiento: str, texto_diccionario: s
     return [(texto_procedimiento, texto_diccionario)] if varios is None else [(t, d) for _, t, d in varios]
 
 
-def _revisar_procedimiento(texto_procedimiento: str, texto_diccionario: str) -> List[Hallazgo]:
-    """Observaciones (sin agrupar) de un procedimiento y su diccionario."""
+def _create_sin_diccionario(esquema: Optional[str], nombre_proc: str) -> Hallazgo:
+    """CREATE sin ningún diccionario adjunto (usuaria, 9 dic.): una observación en vez de «no documentado» + cada
+    parámetro faltante. Bitbucket solo manda aquí los CREATE nuevos por las fechas de su encabezado."""
+    o = actual()
+    completo = _nombre_completo(esquema, nombre_proc)
+    hallazgo = Hallazgo(
+        linea=1,
+        origen=OrigenAnalisis.DICCIONARIO,
+        severidad=Severidad(REGLAS_DICCIONARIO_PROCEDIMIENTOS["CREATE_SIN_DICCIONARIO"].severidad),
+        regla="CREATE_SIN_DICCIONARIO",
+        mensaje=(
+            f"Se observa que {o.el} {completo} se crea ({o.create}) y no se adjuntó su diccionario. "
+            f"Se recomienda adjuntar la documentación {o.del_} y de sus parámetros, ya que {o.todo_nuevo} debe "
+            f"estar {o.documentado}."
+        ),
+    )
+    return con_elemento(hallazgo, completo)
+
+
+def _revisar_procedimiento(texto_procedimiento: str, texto_diccionario: str,
+                           sin_diccionario: bool = False) -> List[Hallazgo]:
+    """Observaciones (sin agrupar) de un procedimiento y su diccionario. `sin_diccionario`: no se adjuntó ningún
+    diccionario (ni una sentencia sp_addextendedproperty en todo el script)."""
     hallazgos: List[Hallazgo] = []
 
     esquema, nombre_proc = extraer_esquema_y_nombre(texto_procedimiento)
@@ -1305,7 +1363,10 @@ def _revisar_procedimiento(texto_procedimiento: str, texto_diccionario: str) -> 
     hallazgos += _validar_alter_sin_diccionario(
         tipo_sentencia, llamadas, esquema, nombre_proc
     )
-    if tipo_sentencia == "ALTER" and not llamadas:
+    if tipo_sentencia == "CREATE" and sin_diccionario:
+        hallazgos.append(_create_sin_diccionario(esquema, nombre_proc))
+    if (tipo_sentencia == "ALTER" and not llamadas) or (tipo_sentencia == "CREATE" and sin_diccionario):
+        hallazgos = _solo_activas(hallazgos)
         asignar_secciones(hallazgos, _REGLAS_DEL_OBJETO, _REGLAS_GENERALES)
         return hallazgos
 
@@ -1335,5 +1396,6 @@ def _revisar_procedimiento(texto_procedimiento: str, texto_diccionario: str) -> 
     for hallazgo in hallazgos:
         if getattr(hallazgo, "elemento", None) and hallazgo.regla not in ("DESCRIPCION_VACIA", "NOMBRE_PROPIEDAD_INCORRECTO", "PALABRA_REPETIDA"):
             ubicar(hallazgo, texto_procedimiento)
+    hallazgos = _solo_activas(hallazgos)
     asignar_secciones(hallazgos, _REGLAS_DEL_OBJETO, _REGLAS_GENERALES)
     return hallazgos

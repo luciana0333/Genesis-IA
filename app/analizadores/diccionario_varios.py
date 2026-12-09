@@ -262,7 +262,9 @@ def agrupar_varios(hallazgos, plantillas: Dict[str, Tuple[str, str]], articulo: 
                 if h.elemento not in casos:
                     casos.append(h.elemento)
             sustantivo, accion = plantillas[regla]
-            casos = "; ".join(
+            # Observaciones del objeto mismo (ALTER sin diccionario): solo la lista de objetos, sin repetir el nombre.
+            del_objeto = all(h.elemento.split(".")[-1].lower() == h.objeto.split(".")[-1].lower() for h in grupo)
+            casos = "; ".join(elems[0] for elems in por_objeto.values()) if del_objeto else "; ".join(
                 # Casos que ya traen su detalle («Descripción del parámetro @x: 'a' → 'b'»): uno por
                 # viñeta, con el objeto entre paréntesis si el caso no lo nombra.
                 "; ".join(_con_objeto(e, objeto) for e in elems) if any(": " in e for e in elems)

@@ -6,7 +6,7 @@ import {
 import { MODULOS, nombreArchivo, tipoDe } from './archivos';
 import { describirReferencia } from './enlace';
 
-const ESTADOS = { agregado: 'Nuevo', modificado: 'Modificado', renombrado: 'Renombrado' };
+const ESTADOS = { agregado: 'Nuevo', modificado: 'Modificado', renombrado: 'Renombrado', faltante: 'No viene en el cambio' };
 const ICONOS = { tabla: IconoTabla, libro: IconoLibro, codigo: IconoCodigo, otro: IconoArchivos };
 
 function IconoTipo({ archivo }) {
@@ -78,7 +78,8 @@ function TarjetaArchivo({ fila, numero, onElegir }) {
             ? <p className="bb-archivo-detalle bb-por-confirmar">Por confirmar</p>
             : (
               <p className="bb-archivo-detalle">
-                {[tipoDe(archivo).etiqueta, ESTADOS[archivo.estado], revision?.campos?.indicesScript ? 'con índices' : null]
+                {[tipoDe(archivo).etiqueta, ESTADOS[archivo.estado], revision?.campos?.indicesScript ? 'con índices' : null,
+                  revision?.detalle]
                   .filter(Boolean).join(' · ')}
               </p>
             )}
@@ -109,7 +110,7 @@ export function ListaArchivos({ cambio, filas, cuenta, onElegir, onRevisar }) {
       </header>
 
       <div className="bb-franja">
-        <div className="bb-franja-celda activa"><IconoArchivos /><span><small>Archivos .sql</small><strong>{filas.length}</strong></span></div>
+        <div className="bb-franja-celda activa"><IconoArchivos /><span><small>Archivos .sql</small><strong>{filas.filter((fila) => fila.archivo.estado !== 'faltante').length}</strong></span></div>
         <div className="bb-franja-celda"><IconoPunto /><span><small>Para revisar</small><strong>{cuenta.revisar}</strong></span></div>
         <div className="bb-franja-celda"><IconoPregunta /><span><small>Por confirmar</small><strong>{cuenta.confirmar}</strong></span></div>
         <div className="bb-franja-celda"><IconoMenos /><span><small>Sin reglas</small><strong>{cuenta.sinReglas}</strong></span></div>

@@ -59,7 +59,8 @@ class DiccionarioFuncionesTest(unittest.TestCase):
                       "función y 4 parámetros.", hallazgos[0].mensaje)
 
     def test_funcion_sin_documentar_en_femenino(self):
-        hallazgos = {h.regla: h for h in _funcion(_CREATE, "")}
+        # Con diccionario que no la describe (solo un parámetro): «no documentada» y los parámetros que faltan.
+        hallazgos = {h.regla: h for h in _funcion(_CREATE, _sentencia("Código del área.", "@cArea"))}
         self.assertEqual(
             hallazgos["FUNCION_SIN_DESCRIPCION"].mensaje,
             "La función dbo.FN_DevAreaDependiente_EO no se encuentra documentada. Añadir la descripción de la "
@@ -68,6 +69,16 @@ class DiccionarioFuncionesTest(unittest.TestCase):
         self.assertIn("añadir los parámetros faltantes al diccionario de la función, cada uno con su descripción, ya "
                       "que todo parámetro de una función nueva debe estar documentado.",
                       hallazgos["PARAMETRO_FALTANTE"].mensaje)
+
+    def test_create_sin_ningun_diccionario_en_femenino(self):
+        """Usuaria, 9 dic.: sin ningún diccionario adjunto, una sola observación."""
+        [hallazgo] = _funcion(_CREATE, "")
+        self.assertEqual(hallazgo.regla, "CREATE_SIN_DICCIONARIO")
+        self.assertEqual(
+            hallazgo.mensaje,
+            "Se observa que la función dbo.FN_DevAreaDependiente_EO se crea (CREATE FUNCTION) y no se adjuntó su "
+            "diccionario. Se recomienda adjuntar la documentación de la función y de sus parámetros, ya que toda "
+            "función nueva debe estar documentada.")
 
     def test_alter_sin_diccionario(self):
         hallazgo = _funcion(_SU_FUNCION, "")[0]
@@ -94,7 +105,8 @@ class DiccionarioFuncionesTest(unittest.TestCase):
 
     def test_el_procedimiento_sigue_igual(self):
         sql = "CREATE PROCEDURE dbo.PA_Area_Sel_Datos @cArea VARCHAR(3) AS BEGIN SELECT 1; END"
-        hallazgos = {h.regla: h for h in verificar_diccionario(sql, "")}
+        hallazgos = {h.regla: h for h in verificar_diccionario(sql, "EXEC sys.sp_addextendedproperty N'MS_Description', "
+                     "N'Código del área.', N'SCHEMA', N'dbo', N'PROCEDURE', N'PA_Area_Sel_Datos', N'PARAMETER', N'@cArea'")}
         self.assertIn("PROCEDIMIENTO_SIN_DESCRIPCION", hallazgos)
         self.assertIn("El procedimiento dbo.PA_Area_Sel_Datos no se encuentra documentado.",
                       hallazgos["PROCEDIMIENTO_SIN_DESCRIPCION"].mensaje)
