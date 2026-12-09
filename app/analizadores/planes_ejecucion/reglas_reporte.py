@@ -288,8 +288,12 @@ def _lectura_residual(sentencias: List[Dict], excluir: frozenset = frozenset()) 
         )
     else:
         detalle = "; ".join(d[:1].upper() + d[1:] for d in (describir(g) for g in lista))
+        # Si una tabla se lee con varios índices, la tabla de la tarjeta la junta en una fila: se dice en cuántas
+        # tablas, para que la cuenta coincida con las filas (usuaria, 8 dic.: «9 lecturas» y 7 filas).
+        tablas = len({g[0]["nodo"].get("objeto") or "—" for g in lista})
+        en_tablas = f" en {tablas} tabla{'s' if tablas > 1 else ''}" if tablas < len(lista) else ""
         mensaje = (
-            f"Se identificaron {len(lista)} lecturas residuales elevadas: {detalle}. "
+            f"Se identificaron {len(lista)} lecturas residuales elevadas{en_tablas}: {detalle}. "
             f"Optimizar las condiciones de filtrado o revisar los índices existentes, ya que estas lecturas abarcan, "
             f"en algunos casos, la totalidad de los registros."
         )
@@ -308,20 +312,21 @@ def _lectura_residual(sentencias: List[Dict], excluir: frozenset = frozenset()) 
         for grupo in lista
         for c in [mas_grave(grupo)] + sorted((c for c in grupo if c is not mas_grave(grupo)), key=lambda c: c["consulta"])
     ]
-    # Desde 4: Tabla | Operador | Consultas | Filas leídas | Filas devueltas (una fila por tabla e índice).
-    filas = []
+    # Desde 4: solo Tabla | Filas leídas | Filas devueltas (usuaria, 8 dic.): una fila por tabla, aunque se lea
+    # con varios índices o en varias consultas. Varias cifras: la lectura más alta y el rango de filas devueltas
+    # («0 – 24,454»); el detalle por consulta sigue en el mensaje y en las imágenes.
+    por_tabla: Dict[str, List[Dict]] = {}
     for grupo in lista:
-        nodo = grupo[0]["nodo"]
-        ordenados = sorted(grupo, key=lambda c: c["consulta"])
-        operador = _nombre_operador(nodo) + (f" ({nodo['indice'].strip('[]')})" if nodo.get("indice") else "")
-        leidas = sorted({c["leidas"] for c in ordenados})
-        filas.append([
-            nodo.get("objeto") or "—", operador, " / ".join(str(c["consulta"]) for c in ordenados),
-            # Varias consultas: « / » entre cifras («0 / 0 / 24,454»); con «, » se confundían con los miles.
-            _cifra(leidas[0]) if len(leidas) == 1 else " / ".join(_cifra(c["leidas"]) for c in ordenados),
-            " / ".join(_cifra(c["devueltas"]) for c in ordenados),
-        ])
-    hallazgo.casosTabla = tabla_casos(["Tabla", "Operador", "Consultas", "Filas leídas", "Filas devueltas"], filas)
+        por_tabla.setdefault(grupo[0]["nodo"].get("objeto") or "—", []).extend(grupo)
+
+    def rango(valores: List[int]) -> str:
+        return _cifra(min(valores)) if min(valores) == max(valores) else f"{_cifra(min(valores))} – {_cifra(max(valores))}"
+
+    filas = [[tabla, _cifra(max(c["leidas"] for c in casos_tabla)), rango([c["devueltas"] for c in casos_tabla])]
+             for tabla, casos_tabla in por_tabla.items()]
+    # Se cuenta por casos del mensaje (tabla e índice), no por filas: si al juntar por tabla quedan menos de 4, igual va.
+    hallazgo.casosTabla = ({"columnas": ["Tabla", "Filas leídas", "Filas devueltas"], "filas": filas}
+                           if len(lista) >= TABLA_DESDE else None)
     return [hallazgo]
 
 

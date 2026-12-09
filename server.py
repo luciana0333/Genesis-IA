@@ -231,7 +231,8 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         # Validador SQL Server, aparte de las buenas prácticas (pestañas de la usuaria, 22 nov.). Si falla, la revisión
         # de buenas prácticas se entrega igual: el validador nunca la detiene.
         try:
-            validacion = validar_para_modulo(tipo, sql_text, dict_text, indices_text, hallazgos,
+            es_script = tipo == 'procedimiento_normal' and (payload.get('tipoObjeto') or '').strip() == 'script'
+            validacion = validar_para_modulo('script' if es_script else tipo, sql_text, dict_text, indices_text, hallazgos,
                                              esquema_text if tipo == 'tabla_estructura' else '')
         except Exception as exc:  # pragma: no cover - red de seguridad
             validacion = {'disponible': False, 'motivo': f'No se pudo ejecutar el Validador SQL Server: {exc}'}

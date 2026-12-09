@@ -1741,6 +1741,11 @@
 .tabla-casos-plan > tbody > tr > td { padding-left: 14px; padding-right: 14px; }
 .tabla-casos-plan > thead > tr > th:first-child { width: auto; }
 .tabla-casos-plan > tbody > tr > td { overflow-wrap: anywhere; }
+/* Nombres y cifras al tamaño del texto de la tarjeta, más compactos (usuaria, 8 dic.: «se ven muy grandes»). */
+.tabla-casos-plan > tbody > tr > td,
+.tabla-casos-plan > tbody > tr > td.tabla-detalle-texto {
+  padding-top: 8px; padding-bottom: 8px; color: var(--text-secondary); font-size: 0.8rem; line-height: 1.45;
+}
 .tabla-casos-plan .tabla-cifra { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tabla-casos-plan .tabla-tipos-columna { white-space: nowrap; }
 .tabla-casos-plan-indice {

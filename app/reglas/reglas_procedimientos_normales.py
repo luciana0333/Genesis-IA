@@ -570,9 +570,9 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
     ),
     "NOLOCK_EN_TABLA_FISICA": ReglaDiccionario(
         codigo="NOLOCK_EN_TABLA_FISICA",
-        nombre="Uso incorrecto de NOLOCK en UPDATE",
+        nombre="Uso incorrecto de NOLOCK en UPDATE o DELETE",
         severidad="alto",
-        descripcion="La tabla física no debe usar WITH(NOLOCK) cuando forma parte del FROM de un UPDATE o un patrón equivalente.",
+        descripcion="La tabla física no debe usar WITH(NOLOCK) cuando es la tabla que modifica un UPDATE o un DELETE.",
         alcance="procedimiento",
         activo=True,
     ),

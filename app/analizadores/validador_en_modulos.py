@@ -26,10 +26,22 @@ from app.modelos.hallazgo import Hallazgo, Severidad
 
 COMPLETO = "completo"
 ESTRUCTURA = "estructura"
+# Scripts de datos (usuaria, 8 dic.): solo lo puntual que hace fallar el script (sintaxis, «;» que falta, INSERT con
+# columnas y valores distintos, variable sin declarar…). Sin sugerencias de rendimiento (TOP sin ORDER BY, UNION sin
+# ALL, etc.). A diferencia de Tablas y Diccionarios, aquí sí cuenta lo que falla al ejecutar: el script se ejecuta.
+SOLO_CRITICOS = "script"
+# Lo único no crítico que también se muestra en scripts (usuaria, 8 dic.: «solo añade lo de rollback sin validar»;
+# 9 dic.: también la transacción fuera del TRY, que deja datos a medias).
+TAMBIEN_EN_SCRIPTS = {"ROLLBACK_SIN_VALIDAR", "TRANSACCION_SIN_TRY", "VALUES_FILAS_DISTINTAS"}
+
+# En Tablas y Diccionarios también se muestran, aunque no sean críticas (usuaria, 8 dic.: CREATE SCHEMA sin GO es
+# medio, no crítico, pero sí debe salir).
+VISIBLES_EN_ESTRUCTURA = {"CREATE_SCHEMA_EN_BLOQUE"}
 
 # tipoRevision → alcance del validador.
 ALCANCE = {
     "procedimiento_normal": COMPLETO,
+    "script": SOLO_CRITICOS,      # pestaña «Script de datos» de Procedimientos
     "reporte": COMPLETO,
     "tabla_estructura": ESTRUCTURA,
     "tabla": ESTRUCTURA,          # diccionario de tabla
@@ -155,8 +167,11 @@ def validar_para_modulo(tipo: str, sql: str, diccionario: str = "", indices: str
                 return {"disponible": False, "alcance": alcance,
                         "motivo": estado.get("motivo") or "El Validador SQL Server no está disponible en esta PC."}
             for hallazgo in encontrados:
-                if alcance == ESTRUCTURA and (hallazgo.severidad != Severidad.CRITICO
-                                              or hallazgo.regla in SOLO_AL_EJECUTAR):
+                if alcance == ESTRUCTURA and hallazgo.regla not in VISIBLES_EN_ESTRUCTURA and (
+                        hallazgo.severidad != Severidad.CRITICO or hallazgo.regla in SOLO_AL_EJECUTAR):
+                    continue
+                if (alcance == SOLO_CRITICOS and hallazgo.severidad != Severidad.CRITICO
+                        and hallazgo.regla not in TAMBIEN_EN_SCRIPTS):
                     continue
                 if EQUIVALENTES.get(hallazgo.regla, set()) & reglas_caja:
                     continue

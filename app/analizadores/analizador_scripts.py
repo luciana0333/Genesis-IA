@@ -37,6 +37,26 @@ _NO_APLICA = {
 }
 _NO_APLICA_PREFIJOS = ("PROCEDIMIENTO_", "FUNCION_", "ENCABEZADO_FUNCION")
 
+# Lo único que se revisa en un script de datos (usuaria, 8 dic., PRB05: «el script no es tan crítico, solo cosas
+# puntuales»). Lista cerrada: una regla nueva de Procedimientos no entra a los scripts sin que ella lo decida.
+# Ya no se observan (antes sí): tabla sin esquema, modifica datos sin transacción, CAST en
+# JOIN, VARCHAR(MAX), NOLOCK, temporales sin uso o con tipos distintos, etc. Las columnas del INSERT contra sus valores
+# las sigue marcando el Validador SQL Server.
+SE_REVISA_EN_SCRIPTS = {
+    "SELECT_ESTRELLA_PROHIBIDO",
+    "SELECT_INTO_PROHIBIDO",
+    "VARIABLE_DECLARADA_SIN_USO",
+    "CODIGO_SQL_COMENTADO",
+    "TRANSACCION_SIN_COMMIT",
+    "SCRIPT_TRANSACCION_SIN_ROLLBACK",
+    "RAISERROR_USAR_THROW",
+    "LTRIM_RTRIM_PROHIBIDO",
+    "IN_CON_UN_SOLO_VALOR",
+    # Sin lista de columnas no se puede comprobar que los valores calcen con la tabla (usuaria, 8 dic.: «antes sí lo
+    # marcaba; muévelo a la lista nueva»).
+    "SCRIPT_INSERT_SIN_COLUMNAS",
+}
+
 _INICIO_TRANSACCION = re.compile(r"\bBEGIN\s+(?:DISTRIBUTED\s+)?TRAN(?:SACTION)?\b", re.IGNORECASE)
 _ROLLBACK = re.compile(r"\bROLLBACK\b", re.IGNORECASE)
 
@@ -247,4 +267,5 @@ def verificar_script(texto_sql: str) -> List[Hallazgo]:
     hallazgos += _validar_sin_transaccion(texto, limpio)
     hallazgos += _validar_tablas_sin_esquema(texto, limpio)
     hallazgos += _validar_insert_sin_columnas(texto, limpio)
-    return [h for h in hallazgos if REGLAS_PROCEDIMIENTOS_NORMALES[h.regla].activo]
+    return [h for h in hallazgos
+            if h.regla in SE_REVISA_EN_SCRIPTS and REGLAS_PROCEDIMIENTOS_NORMALES[h.regla].activo]

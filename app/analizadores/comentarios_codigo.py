@@ -50,7 +50,15 @@ _CODIGO_EN_LINEA = re.compile(
     rf")",
     re.IGNORECASE,
 )
+# El bloque también es código si empieza con un IF de código («/*IF (@n = 0) BEGIN … END*/»)
+# (usuaria, 8 dic., PRB05 Conciliacion.PA_RegistrosSeguros_Sel L158). «/* SI EXISTE … */» no es IF: no entra.
+# Por ahora solo en Procedimientos (no mezclar módulos sin preguntar); Reportes sigue con _CODIGO_EN_BLOQUE.
 _CODIGO_EN_BLOQUE = re.compile(rf"/\*\s*(?!{_ETIQUETA})(?:{_SENTENCIAS})\b", re.IGNORECASE)
+_CODIGO_EN_BLOQUE_CON_IF = re.compile(
+    rf"/\*\s*(?!{_ETIQUETA})(?:(?:{_SENTENCIAS})\b"
+    rf"|IF\s*(?:\(|@|(?:NOT\s+)?EXISTS\b|OBJECT_ID\b))",
+    re.IGNORECASE,
+)
 
 
 def _comentarios(texto: str) -> List[Tuple[int, str]]:
@@ -127,12 +135,14 @@ def _es_descripcion(comentario: str) -> bool:
     return False
 
 
-def comentarios_con_codigo(texto: str) -> List[int]:
-    """Posiciones de los comentarios que contienen código SQL (sin las variables de prueba ni el EXEC de ejemplo)."""
+def comentarios_con_codigo(texto: str, bloque_con_if: bool = False) -> List[int]:
+    """Posiciones de los comentarios que contienen código SQL (sin las variables de prueba ni el EXEC de ejemplo).
+    bloque_con_if: también «/* IF (…) … */» (hoy solo Procedimientos)."""
+    bloque = _CODIGO_EN_BLOQUE_CON_IF if bloque_con_if else _CODIGO_EN_BLOQUE
     procedimiento = nombre_del_procedimiento(texto)
     posiciones = []
     for posicion, comentario in _comentarios(texto):
-        patron = _CODIGO_EN_LINEA if comentario.startswith("--") else _CODIGO_EN_BLOQUE
+        patron = _CODIGO_EN_LINEA if comentario.startswith("--") else bloque
         if not patron.match(comentario.rstrip()) or _es_descripcion(comentario):
             continue
         if es_bloque_de_prueba(texto, posicion, procedimiento):
@@ -148,9 +158,9 @@ QUE_HACER_CODIGO_COMENTADO = (
 )
 
 
-def codigo_comentado_agrupado(texto: str, linea_de) -> Optional[Tuple[int, str, List[int]]]:
+def codigo_comentado_agrupado(texto: str, linea_de, bloque_con_if: bool = False) -> Optional[Tuple[int, str, List[int]]]:
     """Una sola observación con todas las líneas comentadas: (posición, mensaje, líneas) o None."""
-    posiciones = comentarios_con_codigo(texto)
+    posiciones = comentarios_con_codigo(texto, bloque_con_if)
     if not posiciones:
         return None
     lineas = sorted({linea_de(posicion) for posicion in posiciones})

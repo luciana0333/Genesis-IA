@@ -92,7 +92,7 @@ class SinMensajeAgrupadoAntiguoTest(unittest.TestCase):
 
         class Hecho(dict):
             """Cualquier dato que el mensaje pida existe y cambia en cada caso; los números, como números."""
-            NUMERICOS = ("largo", "estilo", "cantidad", "columnas", "valores", "niveles", "limite", "linea",
+            NUMERICOS = ("largo", "estilo", "cantidad", "columnas", "valores", "esperados", "niveles", "limite", "linea",
                          "primera", "segunda", "lineas", "consulta")
 
             def __init__(self, tipo, n):
