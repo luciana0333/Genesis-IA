@@ -15,6 +15,7 @@ import re
 from typing import List, Optional, Tuple
 
 from app.analizadores.analizador_tablas import _PREFIJOS_TIPO
+from app.analizadores.firma_sql import fin_de_la_firma
 
 _CREATE = re.compile(
     r"\bCREATE\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+(?:\[[^\]]+\]|[\w$#]+)(?:\s*\.\s*(?:\[[^\]]+\]|[\w$#]+)){0,2}",
@@ -29,8 +30,8 @@ def _parametros(limpio: str) -> List[Tuple[str, str, int]]:
     encabezado = _CREATE.search(limpio)
     if not encabezado:
         return []
-    fin = re.compile(r"\bAS\b", re.IGNORECASE).search(limpio, encabezado.end())
-    zona = limpio[encabezado.end():fin.start() if fin else len(limpio)]
+    fin = fin_de_la_firma(limpio, encabezado.end())
+    zona = limpio[encabezado.end():fin if fin is not None else len(limpio)]
     resultado, profundidad, inicio = [], 0, 0
     partes = []
     for i, letra in enumerate(zona):

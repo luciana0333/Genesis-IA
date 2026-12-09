@@ -11,6 +11,9 @@ nombre o el contenido lo dicen claro; si no, el archivo queda «Por confirmar» 
 import re
 from typing import Optional
 
+from app.analizadores.encabezado import create_de_un_procedimiento_existente
+from app.analizadores.firma_sql import fin_de_la_firma
+
 _COMENTARIOS = re.compile(r"--[^\r\n]*|/\*.*?\*/", re.DOTALL)
 # Nombre de objeto: [base].[esquema].[nombre], esquema.nombre o nombre, con o sin corchetes o comillas.
 _PARTE = r'(?:\[[^\]]+\]|"[^"]+"|[A-Za-z_@#][\w@#$]*)'
@@ -87,6 +90,30 @@ def _diccionario(texto: str):
     return None
 
 
+# Comentarios y textos entre comillas tapados con espacios (se conservan las posiciones para cortar el original).
+_TAPAR = re.compile(r"--[^\n]*|/\*[\s\S]*?(?:\*/|$)|N?'(?:[^']|'')*'?")
+_CABECERA = re.compile(rf"\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?(?:PROC(?:EDURE)?|FUNCTION)\s+{_NOMBRE}", re.IGNORECASE)
+
+
+def firma(texto: str) -> str:
+    """
+    Lo que la usuaria pega en Diccionarios (usuaria, 9 dic.): desde CREATE/ALTER PROCEDURE (o FUNCTION) con su
+    nombre y sus parámetros, hasta antes del AS; sin encabezado ni cuerpo. Si el archivo trae varios, van todos.
+    Si no se encuentra el AS, va el texto desde la cabecera, para no perder parámetros.
+    """
+    texto = texto or ""
+    limpio = _TAPAR.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), texto)
+    cabeceras = list(_CABECERA.finditer(limpio))
+    if not cabeceras:
+        return texto
+    limites = [c.start() for c in cabeceras[1:]] + [len(texto)]
+    firmas = []
+    for cabecera, limite in zip(cabeceras, limites):
+        fin = fin_de_la_firma(limpio, cabecera.end(), limite)
+        firmas.append(texto[cabecera.start():fin if fin is not None else limite].rstrip())
+    return "\n\n".join(firmas)
+
+
 def _procedimiento_o_reporte(objeto: str, texto: str) -> tuple[str, bool, str]:
     """(tipo, dudoso, motivo)."""
     esquema, _, nombre = objeto.rpartition(".")
@@ -149,13 +176,30 @@ def clasificar_contenido(texto: str) -> dict:
     return {"tipo": "otro", "objeto": None, "dudoso": False, "motivo": "No se reconoce el tipo de objeto."}
 
 
+def crea_procedimiento_nuevo(texto: str) -> bool:
+    """
+    CREATE de un procedimiento que de verdad es nuevo (usuaria, 9 dic.): si el PR no trae diccionario, solo estos se
+    observan. No cuentan los ALTER (ya existen y ya están documentados) ni un CREATE cuyo encabezado registra cambios
+    de hace tiempo (ya existe: Procedimientos avisa «Posible ALTER en lugar de CREATE»).
+    """
+    texto = texto or ""
+    limpio = _TAPAR.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), texto)
+    cabecera = _CABECERA.search(limpio)
+    if not cabecera or not cabecera.group(0).upper().startswith("CREATE"):
+        return False
+    return create_de_un_procedimiento_existente(texto, limpio) is None
+
+
+# Objetos que se revisan en Diccionarios solo con su firma (nombre y parámetros), como lo hace la usuaria.
+_CON_FIRMA = {"procedimiento", "reporte", "funcion"}
 _DOCUMENTA = {"diccionario_tabla": {"tabla"}, "diccionario_procedimiento": {"procedimiento", "reporte"},
               "diccionario_funcion": {"funcion"}}
 
 
 def clasificar(archivos: list[dict]) -> list[dict]:
     """
-    Recibe [{id, ruta, estado, contenido}] y devuelve cada uno con tipo, objeto, pareja, dudoso y motivo.
+    Recibe [{id, ruta, estado, contenido}] y devuelve cada uno con tipo, objeto, pareja, dudoso y motivo (y la
+    firma de los procedimientos, reportes y funciones, para revisar su diccionario).
     La pareja une un diccionario con el objeto que documenta y unos índices con su tabla, si vienen en el cambio.
     """
     salida = []
@@ -164,6 +208,10 @@ def clasificar(archivos: list[dict]) -> list[dict]:
             datos = {"tipo": "otro", "objeto": None, "dudoso": False, "motivo": "Se eliminó en el cambio."}
         else:
             datos = clasificar_contenido(archivo["contenido"])
+        if datos["tipo"] in _CON_FIRMA:
+            datos["firma"] = firma(archivo["contenido"])
+        if datos["tipo"] in ("procedimiento", "reporte"):
+            datos["creaNuevo"] = crea_procedimiento_nuevo(archivo["contenido"])
         salida.append({**archivo, **datos, "pareja": None})
 
     vigentes = [a for a in salida if a["estado"] != "eliminado"]

@@ -28,7 +28,7 @@ from app.analizadores.create_or_alter import create_or_alter
 from app.analizadores.dependencia_bi import dependencia_bi
 from app.analizadores.numero_comparado_con_texto import numero_comparado_con_texto
 from app.analizadores.encabezado import (
-    alter_de_un_procedimiento_nuevo, encabezado_observado, mensaje_nombre_encabezado_distinto,
+    alter_de_un_procedimiento_nuevo, create_de_un_procedimiento_existente, encabezado_observado, mensaje_nombre_encabezado_distinto,
     nombre_del_encabezado_distinto,
 )
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
@@ -2190,6 +2190,15 @@ def _validar_alter_de_procedimiento_nuevo(texto: str, limpio: str) -> List[Halla
     return [_hallazgo(texto, posicion, "ALTER_EN_PROCEDIMIENTO_NUEVO", mensaje)]
 
 
+def _validar_create_de_procedimiento_existente(texto: str, limpio: str) -> List[Hallazgo]:
+    """CREATE de un procedimiento cuyo encabezado ya registra cambios: podría ser un ALTER (usuaria, 9 dic., PRB09)."""
+    observado = create_de_un_procedimiento_existente(texto, limpio)
+    if not observado:
+        return []
+    posicion, mensaje = observado
+    return [_hallazgo(texto, posicion, "CREATE_EN_PROCEDIMIENTO_EXISTENTE", mensaje)]
+
+
 def _validar_nombre_del_encabezado(texto: str, limpio: str) -> List[Hallazgo]:
     """El nombre que indica el encabezado es el del procedimiento que se crea (usuaria, 19 nov.)."""
     distinto = nombre_del_encabezado_distinto(texto, limpio)
@@ -2461,6 +2470,7 @@ def verificar_procedimiento_normal(texto_sql: str, es_del_motor: bool = False, e
     hallazgos.extend(_validar_esquema_entre_bases(texto_sql, limpio))
     hallazgos.extend(_validar_encabezado(texto_sql, limpio))
     hallazgos.extend(_validar_alter_de_procedimiento_nuevo(texto_sql, limpio))
+    hallazgos.extend(_validar_create_de_procedimiento_existente(texto_sql, limpio))
     hallazgos.extend(_validar_nombre_del_encabezado(texto_sql, limpio))
     hallazgos.extend(_validar_create_or_alter(texto_sql, limpio))
     hallazgos.extend(_validar_dependencia_bi(texto_sql, limpio))

@@ -11,7 +11,9 @@
  *       tipo,        // ver TIPOS
  *       objeto,      // 'OCR.Documento' o null si no se reconoce
  *       contenido,   // texto del archivo en la versión del desarrollador ('' si se eliminó)
- *       pareja,      // id del objeto que documenta un diccionario o al que pertenecen unos índices
+ *       firma,       // procedimientos, reportes y funciones: CREATE/ALTER con nombre y parámetros, hasta antes del AS
+ *       creaNuevo,   // procedimientos y reportes: CREATE que de verdad es nuevo (por las fechas de su encabezado)
+ *       pareja,      // id de la tabla a la que pertenecen unos índices (en un diccionario, el primer objeto que documenta)
  *       dudoso,      // true: el tipo no se distingue con seguridad (¿reporte o procedimiento?) y se pregunta
  *       motivo,      // por qué se clasificó así (se muestra como ayuda)
  *     }],
@@ -50,6 +52,50 @@ export const TIPOS = {
   otro: { etiqueta: 'Otro script', icono: 'otro', modulos: [] },
 };
 
+/**
+ * Qué objetos del cambio revisa cada diccionario (usuaria, 9 dic.): el PR es un solo conjunto de cambios, así que
+ * su diccionario de procedimientos (DD_PA) se revisa contra todos los procedimientos y reportes del PR juntos, como
+ * ella los pega en Diccionarios; lo mismo el de tablas (DD_TB) con todas las tablas y el de funciones.
+ */
+const DOCUMENTA = {
+  diccionario_procedimiento: { tipos: ['procedimiento', 'reporte'], uno: 'procedimiento', varios: 'procedimientos' },
+  diccionario_tabla: { tipos: ['tabla'], uno: 'tabla', varios: 'tablas' },
+  diccionario_funcion: { tipos: ['funcion'], uno: 'función', varios: 'funciones' },
+};
+
+const vigente = (archivo) => archivo.estado !== 'eliminado';
+
+export const ID_DICCIONARIO_FALTANTE = 'faltante:diccionario_procedimiento';
+
+/**
+ * Si el PR trae procedimientos nuevos (CREATE) y ningún diccionario de procedimientos, se agrega una revisión de
+ * diccionario «que no viene en el cambio» solo con esos procedimientos (usuaria, 9 dic.). Si todos son ALTER, o el
+ * CREATE ya existía por su encabezado, no se agrega nada: ya están documentados.
+ */
+export function conDiccionarioFaltante(archivos) {
+  const vigentes = archivos.filter(vigente);
+  if (vigentes.some((archivo) => archivo.tipo === 'diccionario_procedimiento')) return archivos;
+  if (!vigentes.some((archivo) => DOCUMENTA.diccionario_procedimiento.tipos.includes(archivo.tipo) && archivo.creaNuevo)) {
+    return archivos;
+  }
+  return [...archivos, {
+    id: ID_DICCIONARIO_FALTANTE,
+    ruta: 'Diccionario de procedimientos',
+    estado: 'faltante',
+    tipo: 'diccionario_procedimiento',
+    objeto: null,
+    contenido: '',
+    pareja: null,
+    dudoso: false,
+    motivo: 'El cambio trae procedimientos nuevos (CREATE) y ningún diccionario de procedimientos.',
+  }];
+}
+
+/** Los diccionarios del mismo tipo que trae el cambio: el primero se revisa y los demás van junto con él. */
+function diccionariosDelMismoTipo(archivo, archivos) {
+  return archivos.filter((otro) => otro.tipo === archivo.tipo && vigente(otro));
+}
+
 export function tipoDe(archivo) {
   return TIPOS[archivo.tipo] ?? TIPOS.otro;
 }
@@ -67,14 +113,18 @@ export function carpetaArchivo(ruta) {
  * Cómo queda cada archivo en la lista del paso 2:
  *   'revisar'   → tiene módulo (o la usuaria lo eligió)
  *   'confirmar' → dudoso y sin respuesta todavía
- *   'adjunto'   → índices que se revisan junto con su tabla
+ *   'adjunto'   → índices que se revisan junto con su tabla, o un segundo diccionario del mismo tipo (va con el primero)
  *   'omitido'   → la usuaria eligió no revisarlo
  *   'sinReglas' → datos, funciones sin diccionario y otros scripts (los esquemas van a Tablas, 29 nov.)
  *   'eliminado' → el archivo se borró en el cambio
  */
-export function situacion(archivo, eleccion) {
+export function situacion(archivo, eleccion, archivos = []) {
   if (archivo.estado === 'eliminado') return 'eliminado';
   if (archivo.tipo === 'indices' && archivo.pareja) return 'adjunto';
+  if (DOCUMENTA[archivo.tipo]) {
+    const delMismoTipo = diccionariosDelMismoTipo(archivo, archivos);
+    if (delMismoTipo.length > 1 && delMismoTipo[0].id !== archivo.id) return 'adjunto';
+  }
   if (!tipoDe(archivo).modulos.length) return 'sinReglas';
   if (eleccion === 'ninguno') return 'omitido';
   if (eleccion) return 'revisar';
@@ -82,8 +132,8 @@ export function situacion(archivo, eleccion) {
 }
 
 /** Módulo con el que se revisa: el que eligió la usuaria o, si no hay duda, el sugerido. */
-export function moduloDe(archivo, eleccion) {
-  if (situacion(archivo, eleccion) !== 'revisar') return null;
+export function moduloDe(archivo, eleccion, archivos = []) {
+  if (situacion(archivo, eleccion, archivos) !== 'revisar') return null;
   return eleccion ?? tipoDe(archivo).modulos[0];
 }
 
@@ -115,14 +165,25 @@ export function armarRevision(archivo, modulo, archivos) {
   }
 
   if (modulo.startsWith('diccionario_')) {
-    const objeto = archivos.find((otro) => otro.id === archivo.pareja && otro.estado !== 'eliminado');
-    if (!objeto) {
-      return { error: 'El objeto que documenta este diccionario no viene en el cambio: se revisa pegándolo a mano en Diccionarios.' };
+    // Todos los objetos del cambio contra todo su diccionario; de los procedimientos y funciones, solo la firma.
+    const documenta = DOCUMENTA[modulo];
+    // Sin diccionario en el cambio: solo los procedimientos nuevos (los ALTER ya están documentados).
+    const faltante = archivo.estado === 'faltante';
+    const objetos = archivos.filter((otro) => documenta.tipos.includes(otro.tipo) && vigente(otro) && (!faltante || otro.creaNuevo));
+    if (!objetos.length) {
+      return { error: `El cambio no trae ${documenta.varios} para revisar con este diccionario: se revisa pegándolos a mano en Diccionarios.` };
     }
+    const diccionarios = diccionariosDelMismoTipo(archivo, archivos);
+    const dictScript = (diccionarios.length ? diccionarios : [archivo]).map((dic) => dic.contenido).join('\n\n');
+    const sqlObject = objetos
+      .map((objeto) => (modulo === 'diccionario_tabla' ? objeto.contenido : objeto.firma ?? objeto.contenido))
+      .join('\n\n');
+    const objetoNombre = objetos.length === 1 ? (objetos[0].objeto ?? base.objetoNombre) : `${objetos.length} ${documenta.varios} del cambio`;
     return {
       modulo,
       tipoRevision: destino.tipoRevision,
-      campos: { ...base, objetoNombre: objeto.objeto ?? base.objetoNombre, sqlObject: objeto.contenido, dictScript: archivo.contenido },
+      campos: { ...base, objetoNombre, sqlObject, dictScript },
+      detalle: objetos.length === 1 ? `con 1 ${documenta.uno}` : `con ${objetos.length} ${documenta.varios}`,
     };
   }
 

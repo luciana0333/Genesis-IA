@@ -21,6 +21,7 @@ Lo que ya informa una buena práctica de la Caja no se repite en el validador (E
 import re
 from typing import Dict, List, Optional
 
+from app.analizadores.firma_sql import fin_de_la_firma
 from app.analizadores.scriptdom import LECTOR_SCRIPTDOM, validar_estructura
 from app.modelos.hallazgo import Hallazgo, Severidad
 
@@ -80,16 +81,9 @@ _CABECERA = re.compile(r"\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?(PROC(?:EDURE)?|
 
 
 def _tiene_cuerpo(limpio: str, desde: int, hasta: int) -> bool:
-    """Si la firma que empieza en `desde` trae su AS (fuera de paréntesis) antes de `hasta`."""
-    profundidad = 0
-    for token in re.finditer(r"[()]|\bAS\b", limpio[desde:hasta], re.IGNORECASE):
-        if token.group(0) == "(":
-            profundidad += 1
-        elif token.group(0) == ")":
-            profundidad -= 1
-        elif profundidad == 0:
-            return True
-    return False
+    """Si la firma que empieza en `desde` trae su AS (fuera de paréntesis) antes de `hasta`. El AS de
+    «@p AS INT» o de EXECUTE AS no es el cuerpo (firma_sql)."""
+    return fin_de_la_firma(limpio, desde, hasta) is not None
 
 
 def _cuerpo_minimo(es_procedimiento: bool, firma_limpia: str) -> str:

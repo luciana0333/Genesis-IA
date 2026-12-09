@@ -18,7 +18,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="El procedimiento indica su esquema en el CREATE o ALTER (ej.: dbo.PA_Cliente_Sel_PorId).",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_SIN_PREFIJO_PA": ReglaDiccionario(
         codigo="PROCEDIMIENTO_SIN_PREFIJO_PA",
@@ -26,7 +27,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="Al crear el procedimiento, su nombre empieza con PA_ (PA_Tabla_Acción_Finalidad).",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_NOMBRE_INCOMPLETO": ReglaDiccionario(
         codigo="PROCEDIMIENTO_NOMBRE_INCOMPLETO",
@@ -34,7 +36,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="Al crear el procedimiento, su nombre indica la tabla y la acción.",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_ACCION_SIN_SEPARAR": ReglaDiccionario(
         codigo="PROCEDIMIENTO_ACCION_SIN_SEPARAR",
@@ -42,7 +45,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="La acción va separada de la finalidad con guion bajo (PA_Registro_Sel_Ejecuciones).",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_ACCION_NO_ABREVIADA": ReglaDiccionario(
         codigo="PROCEDIMIENTO_ACCION_NO_ABREVIADA",
@@ -50,7 +54,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="Las acciones estándar usan la abreviatura del manual: Sel, Upd, Ins, Del.",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_SIN_ACCION": ReglaDiccionario(
         codigo="PROCEDIMIENTO_SIN_ACCION",
@@ -58,7 +63,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="Después de la tabla va la acción: Sel, Upd, Ins, Del o un verbo (personalizado).",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "PROCEDIMIENTO_TABLA_SEPARADA": ReglaDiccionario(
         codigo="PROCEDIMIENTO_TABLA_SEPARADA",
@@ -66,7 +72,8 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         severidad="alto",
         descripcion="En PA_Tabla_Acción_Finalidad la tabla va sin guion bajo (PA_GarantiaTestimonio_Upd_...).",
         alcance="procedimiento",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Procedimientos (y Reportes); aquí solo va lo del diccionario.
+        activo=False,
     ),
     "DOCUMENTACION_COLUMNAS_FUNCION": ReglaDiccionario(
         codigo="DOCUMENTACION_COLUMNAS_FUNCION",
@@ -271,6 +278,14 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
             "sus parámetros, que ya existían. No es error, pero la sentencia falla si ya estaban documentados: "
             "se pide verificar (igual que en el diccionario de tablas)."
         ),
+        alcance="procedimiento",
+        activo=True,
+    ),
+    "CREATE_SIN_DICCIONARIO": ReglaDiccionario(
+        codigo="CREATE_SIN_DICCIONARIO",
+        nombre="Procedimiento nuevo sin diccionario",
+        severidad="alto",
+        descripcion="Se crea un procedimiento (CREATE) y no se adjunta ningún diccionario (usuaria, 9 dic.).",
         alcance="procedimiento",
         activo=True,
     ),

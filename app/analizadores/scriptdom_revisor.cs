@@ -22,7 +22,10 @@ public static class GenesisRevisor
         arbol.Accept(soloEsNulo);
         var unicas = new GenesisBuscaColumnasUnicas();
         arbol.Accept(unicas);
+        var bits = new GenesisBuscaBitsConValor();
+        arbol.Accept(bits);
         var visitante = new GenesisVisitante();
+        visitante.BitsConValor = bits.ConValor();
         visitante.ColumnasUnicas = unicas.Unicas();
         visitante.SoloEsNulo = soloEsNulo;
         visitante.NombresCte = ctes.Nombres;
@@ -392,6 +395,64 @@ public class GenesisBuscaColumna : TSqlFragmentVisitor
     public override void Visit(ColumnReferenceExpression columna) { Encontrada = true; }
 }
 
+// Variables BIT que nunca quedan NULL: se declaran con 0 o 1 y en todo el script solo reciben 0 o 1 (SET, SELECT @v =,
+// UPDATE … SET @v =). Un OUTPUT de EXEC o un FETCH INTO puede dejarlas en NULL: entonces no cuentan. Los parámetros
+// tampoco (quien llama puede mandar NULL). Para el CASE sin ELSE (usuaria, 9 dic., PRB09 FluCredAprb_InsDatos_SP L1182).
+public class GenesisBuscaBitsConValor : TSqlFragmentVisitor
+{
+    private readonly HashSet<string> candidatas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> descartadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<string> ConValor()
+    {
+        var resultado = new HashSet<string>(candidatas, StringComparer.OrdinalIgnoreCase);
+        resultado.ExceptWith(descartadas);
+        return resultado;
+    }
+
+    public static bool EsCeroOUno(ScalarExpression valor)
+    {
+        while (valor is ParenthesisExpression) valor = ((ParenthesisExpression)valor).Expression;
+        var entero = valor as IntegerLiteral;
+        return entero != null && (entero.Value == "0" || entero.Value == "1");
+    }
+
+    private void Asigna(VariableReference variable, ScalarExpression valor, bool esIgual)
+    {
+        if (variable != null && (!esIgual || !EsCeroOUno(valor))) descartadas.Add(variable.Name);
+    }
+
+    public override void Visit(DeclareVariableElement elemento)
+    {
+        var tipo = elemento.DataType as SqlDataTypeReference;
+        bool esBit = tipo != null && tipo.SqlDataTypeOption == SqlDataTypeOption.Bit;
+        string nombre = elemento.VariableName.Value;
+        if (elemento is ProcedureParameter || !esBit || !EsCeroOUno(elemento.Value)) descartadas.Add(nombre);
+        else candidatas.Add(nombre);
+    }
+    public override void Visit(SetVariableStatement asignacion)
+    {
+        Asigna(asignacion.Variable, asignacion.Expression, asignacion.AssignmentKind == AssignmentKind.Equals);
+    }
+    public override void Visit(SelectSetVariable asignacion)
+    {
+        Asigna(asignacion.Variable, asignacion.Expression, asignacion.AssignmentKind == AssignmentKind.Equals);
+    }
+    public override void Visit(AssignmentSetClause asignacion)
+    {
+        Asigna(asignacion.Variable, asignacion.NewValue, asignacion.AssignmentKind == AssignmentKind.Equals);
+    }
+    public override void Visit(ExecuteParameter parametro)
+    {
+        var variable = parametro.ParameterValue as VariableReference;
+        if (parametro.IsOutput && variable != null) descartadas.Add(variable.Name);
+    }
+    public override void Visit(FetchCursorStatement fetch)
+    {
+        foreach (var variable in fetch.IntoVariables) descartadas.Add(variable.Name);
+    }
+}
+
 // Busca un agregado (SUM, COUNT...) sin entrar en subconsultas: en ellas el agregado es válido.
 // SUM(...) en el SELECT de la consulta (sin entrar a subconsultas ni tablas derivadas).
 public class GenesisBuscaSuma : TSqlFragmentVisitor
@@ -520,6 +581,8 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private readonly Stack<BooleanExpression> condicionesActuales = new Stack<BooleanExpression>();
     // Temporal -> columnas que no se repiten (IDENTITY, PK/UNIQUE de una columna, ROW_NUMBER sin PARTITION BY).
     public Dictionary<string, HashSet<string>> ColumnasUnicas = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+    // Variables BIT que nunca quedan NULL (GenesisBuscaBitsConValor).
+    public HashSet<string> BitsConValor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly Stack<HashSet<string>> opcionalesDelFrom = new Stack<HashSet<string>>();
     // ISNULL sobre columnas: columnas NOT NULL de las temporales del script (tabla -> columna -> línea) y de dónde
     // se llena cada columna de una temporal (tabla -> columna -> tabla física y columna de origen).
@@ -2604,7 +2667,8 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private void RevisarCaseSinElse(TSqlFragment caso, ScalarExpression sino)
     {
         if (sino == null && !casesEnAgregado.Contains(caso.StartOffset) && !WhereCubreElCase(caso as SimpleCaseExpression)
-            && !DevuelveLoComparado(caso as SearchedCaseExpression) && !CubreTodosLosValores(caso as SearchedCaseExpression))
+            && !DevuelveLoComparado(caso as SearchedCaseExpression) && !CubreTodosLosValores(caso as SearchedCaseExpression)
+            && !CubreLasTresComparaciones(caso as SearchedCaseExpression) && !CubreTodosLosBits(caso as SearchedCaseExpression))
             Agregar("CASE_SIN_ELSE", caso.StartLine);
     }
 
@@ -2654,6 +2718,98 @@ public class GenesisVisitante : TSqlFragmentVisitor
             else if (!string.Equals(columna, nombre, StringComparison.OrdinalIgnoreCase)) return false;
         }
         return hayNegacion && hayNulo && excluidos.All(v => cubiertos.Contains(v));
+    }
+
+    // WHEN DAY(@a) = DAY(@b) … WHEN DAY(@a) > DAY(@b) … WHEN DAY(@a) < DAY(@b): los WHEN comparan siempre los mismos dos
+    // valores y entre todos cubren «menor», «igual» y «mayor»; el ELSE nunca se usaría (usuaria, 9 dic., PRB09
+    // FluCredAprb_InsDatos_SP L1493). Vale con >=, <=, <> y con los lados invertidos (DAY(@b) < DAY(@a)).
+    private static bool CubreLasTresComparaciones(SearchedCaseExpression caso)
+    {
+        if (caso == null || caso.WhenClauses.Count < 2) return false;
+        const int menor = 1, igual = 2, mayor = 4;
+        string izquierda = null, derecha = null;
+        int cubre = 0;
+        foreach (var cuando in caso.WhenClauses)
+        {
+            var condicion = cuando.WhenExpression;
+            while (condicion is BooleanParenthesisExpression) condicion = ((BooleanParenthesisExpression)condicion).Expression;
+            var comparacion = condicion as BooleanComparisonExpression;
+            if (comparacion == null) return false;
+            int relacion;
+            switch (comparacion.ComparisonType)
+            {
+                case BooleanComparisonType.LessThan: relacion = menor; break;
+                case BooleanComparisonType.Equals: relacion = igual; break;
+                case BooleanComparisonType.GreaterThan: relacion = mayor; break;
+                case BooleanComparisonType.LessThanOrEqualTo: relacion = menor | igual; break;
+                case BooleanComparisonType.GreaterThanOrEqualTo: relacion = mayor | igual; break;
+                case BooleanComparisonType.NotEqualToBrackets:
+                case BooleanComparisonType.NotEqualToExclamation: relacion = menor | mayor; break;
+                default: return false;
+            }
+            // Con una columna, el NULL sí llega al ELSE (LEFT JOIN, columna que permite NULL): «nTipo = 2 / nTipo <> 2» se sigue
+            // observando, como en CubreTodosLosValores, que para columnas exige «IS NULL» (Motor_CalcularConfiguracion L1706).
+            if (TieneColumna(comparacion.FirstExpression) || TieneColumna(comparacion.SecondExpression)) return false;
+            string a = Regex.Replace(Texto(SinParentesis(comparacion.FirstExpression)), @"\s+", "").ToUpperInvariant();
+            string b = Regex.Replace(Texto(SinParentesis(comparacion.SecondExpression)), @"\s+", "").ToUpperInvariant();
+            if (izquierda == null) { izquierda = a; derecha = b; }
+            else if (a == derecha && b == izquierda)
+                relacion = (relacion & igual) | ((relacion & menor) != 0 ? mayor : 0) | ((relacion & mayor) != 0 ? menor : 0);
+            else if (a != izquierda || b != derecha) return false;
+            cubre |= relacion;
+        }
+        return cubre == (menor | igual | mayor);
+    }
+
+    // WHEN @bDevolucion = 1 THEN 2 WHEN @bSeguro = 1 THEN 1 WHEN @bDevolucion = 0 AND @bSeguro = 0 THEN 0: los WHEN solo
+    // miran variables BIT que nunca quedan NULL (GenesisBuscaBitsConValor) y toda combinación de 0 y 1 cae en alguno;
+    // el ELSE nunca se usaría (usuaria, 9 dic., PRB09 FluCredAprb_InsDatos_SP L1182, nTipoDesgravamen).
+    private bool CubreTodosLosBits(SearchedCaseExpression caso)
+    {
+        if (caso == null || caso.WhenClauses.Count < 2 || BitsConValor.Count == 0) return false;
+        var variables = new List<string>();
+        foreach (var cuando in caso.WhenClauses)
+            if (!SoloBits(cuando.WhenExpression, variables)) return false;
+        if (variables.Count == 0 || variables.Count > 6) return false;
+        for (int combinacion = 0; combinacion < (1 << variables.Count); combinacion++)
+        {
+            var valores = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < variables.Count; i++) valores[variables[i]] = (combinacion >> i) & 1;
+            if (!caso.WhenClauses.Any(c => CumpleBits(c.WhenExpression, valores))) return false;
+        }
+        return true;
+    }
+
+    // La condición está hecha solo de «@bit = 0/1» (en cualquier orden) unidos con AND, OR y paréntesis.
+    private bool SoloBits(BooleanExpression condicion, List<string> variables)
+    {
+        while (condicion is BooleanParenthesisExpression) condicion = ((BooleanParenthesisExpression)condicion).Expression;
+        var binaria = condicion as BooleanBinaryExpression;
+        if (binaria != null) return SoloBits(binaria.FirstExpression, variables) && SoloBits(binaria.SecondExpression, variables);
+        var comparacion = condicion as BooleanComparisonExpression;
+        if (comparacion == null || comparacion.ComparisonType != BooleanComparisonType.Equals) return false;
+        var variable = SinParentesis(comparacion.FirstExpression) as VariableReference;
+        var valor = comparacion.SecondExpression;
+        if (variable == null) { variable = SinParentesis(comparacion.SecondExpression) as VariableReference; valor = comparacion.FirstExpression; }
+        if (variable == null || !BitsConValor.Contains(variable.Name) || !GenesisBuscaBitsConValor.EsCeroOUno(valor)) return false;
+        if (!variables.Contains(variable.Name, StringComparer.OrdinalIgnoreCase)) variables.Add(variable.Name);
+        return true;
+    }
+
+    private static bool CumpleBits(BooleanExpression condicion, Dictionary<string, int> valores)
+    {
+        while (condicion is BooleanParenthesisExpression) condicion = ((BooleanParenthesisExpression)condicion).Expression;
+        var binaria = condicion as BooleanBinaryExpression;
+        if (binaria != null)
+            return binaria.BinaryExpressionType == BooleanBinaryExpressionType.And
+                ? CumpleBits(binaria.FirstExpression, valores) && CumpleBits(binaria.SecondExpression, valores)
+                : CumpleBits(binaria.FirstExpression, valores) || CumpleBits(binaria.SecondExpression, valores);
+        var comparacion = (BooleanComparisonExpression)condicion;
+        var variable = SinParentesis(comparacion.FirstExpression) as VariableReference;
+        var valor = comparacion.SecondExpression;
+        if (variable == null) { variable = (VariableReference)SinParentesis(comparacion.SecondExpression); valor = comparacion.FirstExpression; }
+        while (valor is ParenthesisExpression) valor = ((ParenthesisExpression)valor).Expression;
+        return valores[variable.Name] == int.Parse(((IntegerLiteral)valor).Value);
     }
 
     // «CASE WHEN MIN(x) = MAX(x) THEN MAX(x) END» o «CASE WHEN A.c <> C.c THEN A.c END»: un solo WHEN que devuelve el

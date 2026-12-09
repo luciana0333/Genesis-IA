@@ -118,7 +118,8 @@ REGLAS_DICCIONARIO_TABLAS = {
         severidad="alto",
         descripcion="La tabla indica su esquema en el CREATE o ALTER (ej.: dbo.Cliente).",
         alcance="tabla",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Tablas; aquí solo va lo del diccionario.
+        activo=False,
     ),
     "TABLA_NOMBRE_NO_ESTANDAR": ReglaDiccionario(
         codigo="TABLA_NOMBRE_NO_ESTANDAR",
@@ -126,7 +127,8 @@ REGLAS_DICCIONARIO_TABLAS = {
         severidad="alto",
         descripcion="Al crear la tabla, su nombre no lleva prefijos como TB_, guiones bajos ni espacios, y empieza con mayúscula.",
         alcance="tabla",
-        activo=True,
+        # Inactiva en Diccionarios (usuaria, 9 dic.): es del nombre del objeto y ya la revisa Tablas; aquí solo va lo del diccionario.
+        activo=False,
     ),
     "ESQUEMA_NO_COINCIDE": ReglaDiccionario(
         codigo="ESQUEMA_NO_COINCIDE",

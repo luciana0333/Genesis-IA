@@ -139,7 +139,7 @@ class SinMensajeAgrupadoAntiguoTest(unittest.TestCase):
             # Scripts (29 nov.): los revisa verificar_script; se prueban en test_scripts.py.
             "SCRIPT_TRANSACCION_SIN_ROLLBACK", "SCRIPT_SIN_TRANSACCION", "SCRIPT_TABLA_SIN_ESQUEMA", "SCRIPT_INSERT_SIN_COLUMNAS",
             # 30 nov.: depende de la fecha de hoy; se prueba en test_alter_procedimiento_nuevo.py.
-            "ALTER_EN_PROCEDIMIENTO_NUEVO",
+            "ALTER_EN_PROCEDIMIENTO_NUEVO", "CREATE_EN_PROCEDIMIENTO_EXISTENTE",
         }
         raiz = Path(__file__).resolve().parent.parent / "app" / "reglas"
         fragmentos = _fragmentos()

@@ -341,3 +341,50 @@ def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datet
         f"pero se define con ALTER PROCEDURE. Se recomienda validar si corresponde usar CREATE PROCEDURE, ya que, si "
         f"el procedimiento aún no existe en producción, el ALTER fallará al desplegarse (error 208)."
     )
+
+
+def create_de_un_procedimiento_existente(texto: str, limpio: str, hoy: Optional[datetime.date] = None) -> Optional[Tuple[int, str]]:
+    """
+    (posición, mensaje) si el procedimiento se define con CREATE pero su encabezado registra cambios posteriores a su
+    creación, de hace más de DIAS_RECIEN_CREADO días: el procedimiento ya existe y quizá debió enviarse con ALTER
+    (usuaria, 9 dic., PRB09 FluCredAprb_InsDatos_SP: creado el 22/02/2016, cambios hasta 2023). Es el espejo de
+    alter_de_un_procedimiento_nuevo. Si es una migración desde un microservicio, ella solo compara con el espejo y no lo
+    pasa por Genesis. Si ya existe, el CREATE falla al desplegarse (error 2714, probado en SQL Server el 9 dic.).
+    """
+    procedimiento = _PROCEDIMIENTO.search(limpio)
+    if not procedimiento or not re.match(r"CREATE\s+PROC", procedimiento.group(0), re.IGNORECASE):
+        return None
+    zona = texto[:_inicio_del_cuerpo(limpio, procedimiento.end())]
+    encabezado = "\n".join(c.texto for c in _comentarios(zona))
+    lineas = encabezado.split("\n")
+    creacion = _FECHA_DE_CREACION.search(encabezado)
+    linea_creacion = encabezado.count("\n", 0, creacion.start()) if creacion else -1
+    fecha_creacion = _leer_fecha(creacion.group("fecha")) if creacion else None
+    # Fechas de las líneas que registran un cambio (no la de creación ni el ejemplo de ejecución).
+    cambios: List[Tuple[datetime.date, str]] = []
+    for numero, linea in enumerate(lineas):
+        if numero == linea_creacion or _NO_ES_CAMBIO.search(linea):
+            continue
+        for escrita in _FECHA_EN_LINEA.findall(linea):
+            fecha = _leer_fecha(escrita)
+            if fecha:
+                cambios.append((fecha, escrita))
+    if fecha_creacion is None:
+        # Sin «Fecha de creación» legible, la fecha más antigua del encabezado hace de creación.
+        if len(cambios) < 2:
+            return None
+        cambios.sort()
+        fecha_creacion, escrita_creacion = cambios.pop(0)
+    else:
+        escrita_creacion = creacion.group("fecha")
+    posteriores = sorted(c for c in cambios if c[0] > fecha_creacion)
+    hoy = hoy or datetime.date.today()
+    if not posteriores or (hoy - fecha_creacion).days <= DIAS_RECIEN_CREADO:
+        return None
+    ultimo = posteriores[-1][1]
+    return procedimiento.start(), (
+        f"Se observa que el procedimiento se define con CREATE PROCEDURE, sin embargo su encabezado registra cambios "
+        f"ya realizados (creado el {escrita_creacion}, último cambio el {ultimo}). Se recomienda validar si corresponde "
+        f"utilizar ALTER PROCEDURE, ya que, si el procedimiento ya existe en la base de datos, CREATE PROCEDURE generará "
+        f"un error durante el despliegue."
+    )
