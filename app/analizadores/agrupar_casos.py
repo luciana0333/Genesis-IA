@@ -26,9 +26,9 @@ Texto = Union[str, Callable[[List[Hallazgo]], str]]
 @dataclass(frozen=True)
 class Plantilla:
     # Con 2 casos: «…{casos}…» («#A y #B»).
-    parrafo: str = ""
+    parrafo: "Texto" = ""
     # Desde 3 casos, sin los dos puntos: «Se identificaron las siguientes tablas temporales con WITH(NOLOCK)».
-    lista: str = ""
+    lista: "Texto" = ""
     # El «Qué hacer» para todos (o una función del grupo).
     que_hacer: Texto = ""
     # Encabezados de la tabla (más de 3 casos): qué es cada fila y qué dice la segunda columna.
@@ -91,10 +91,10 @@ def agrupar_casos(grupo: List[Hallazgo], plantilla: Plantilla) -> Hallazgo:
         # detalle (INSERT y UPDATE sobre la misma tabla), se dicen todos.
         problema = plantilla.uno.format(casos=con_detalle(elemento)) if varios_detalles and plantilla.uno else None
     elif len(casos) <= CASOS_EN_PARRAFO:
-        problema = plantilla_de(plantilla.parrafo, plantilla.parrafo_comun).format(
+        problema = plantilla_de(_texto(plantilla.parrafo, grupo), plantilla.parrafo_comun).format(
             casos=_enumerar([con_detalle(e) for e in casos]), detalle=comun)
     else:
-        lista = plantilla_de(plantilla.lista, plantilla.lista_comun).format(detalle=comun)
+        lista = plantilla_de(_texto(plantilla.lista, grupo), plantilla.lista_comun).format(detalle=comun)
         problema = f"{lista}: {'; '.join(con_detalle(e) for e in casos)}."
         if len(casos) > CASOS_EN_VINETAS:
             grupos = [{

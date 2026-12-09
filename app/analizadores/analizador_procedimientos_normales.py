@@ -578,22 +578,28 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str, es_script: bool = Fa
 
 
 def _validar_update_from_nolock(texto: str, limpio: str) -> List[Hallazgo]:
-    """En un UPDATE, la tabla física que se actualiza no debe llevar WITH(NOLOCK).
+    """En un UPDATE o DELETE, la tabla física que se modifica no debe llevar WITH(NOLOCK).
 
-    La tabla actualizada es la que va después de UPDATE: su nombre, o el alias
+    La tabla modificada es la que va después de UPDATE / DELETE [FROM]: su nombre, o el alias
     que se resuelve en el FROM/JOIN. Las demás tablas del JOIN pueden usarlo.
+    DELETE desde el 8 dic. (usuaria, PRB05 PA_PagosSeguros_Ins_PagosSegurosDetalleHistorico): comprobado en
+    SQL Server, «DELETE B FROM … B WITH(NOLOCK)» toma bloqueos X igual (el NOLOCK se ignora) y
+    «DELETE FROM T WITH(NOLOCK)» da el error 1065.
     """
     hallazgos = []
     referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
-    for update in re.finditer(rf"(?<![\w@#$])UPDATE\s+(?:TOP\s*\([^)]*\)\s*)?({referencia})", limpio, re.IGNORECASE):
+    for update in re.finditer(rf"(?<![\w@#$])(?:UPDATE|DELETE(?:\s+FROM)?)\s+(?:TOP\s*\([^)]*\)\s*)?({referencia})",
+                              limpio, re.IGNORECASE):
         objetivo = _limpiar_nombre(update.group(1))
+        es_delete = limpio[update.start():update.start() + 6].upper() == "DELETE"
         # La sentencia termina en ";" o donde empieza la siguiente. Solo el primer SET es del UPDATE: otro SET
         # («SET @dFechaVenc = (SELECT … WITH (NOLOCK))») ya es otra sentencia (usuaria, 21 nov.: falso positivo
         # en MICROSEGURO.Microseguro, FluGenSol_InsPropuesta_SP).
         fin = len(limpio)
         for siguiente in _INICIO_SENTENCIA.finditer(limpio, update.end()):
             es_set = re.match(r"\s*SET\b", limpio[siguiente.start():], re.IGNORECASE)
-            if not es_set or re.search(r"\bSET\b", limpio[update.end():siguiente.start()], re.IGNORECASE):
+            # Un DELETE no tiene SET: cualquier sentencia que siga ya es otra.
+            if es_delete or not es_set or re.search(r"\bSET\b", limpio[update.end():siguiente.start()], re.IGNORECASE):
                 fin = siguiente.start()
                 break
         sentencia = limpio[update.start():fin]
@@ -618,6 +624,8 @@ def _validar_update_from_nolock(texto: str, limpio: str) -> List[Hallazgo]:
                 if es_objetivo and _tiene_nolock_despues(limpio, update.start() + origen.end()):
                     tabla, posicion_hint, en_subconsulta = nombre, update.start() + origen.start(1), dentro
                     break
+        if es_delete and en_subconsulta:
+            continue  # la subconsulta de un DELETE no entra (la usuaria pidió solo la tabla que se borra, 8 dic.)
         if tabla and not _es_temporal(tabla) and en_subconsulta:
             # Usuaria, 18 nov.: aquí SQL Server SÍ aplica el NOLOCK (es otra lectura de la tabla). Comprobado en SQL
             # Server: la subconsulta tomó un registro aún no confirmado; al deshacerse, el UPDATE modificó 0 filas.
@@ -628,12 +636,16 @@ def _validar_update_from_nolock(texto: str, limpio: str) -> List[Hallazgo]:
                 f"no confirmados.",  # texto de la usuaria (18 nov.)
             ), tabla))
         elif tabla and not _es_temporal(tabla):
-            hallazgos.append(_con_elemento_al_final(tabla, _hallazgo(
+            accion, en_la_tabla = (("eliminación", "de la que se eliminan registros") if es_delete
+                                   else ("actualización", "que se actualiza"))
+            hallazgo = _con_elemento_al_final(tabla, _hallazgo(
                 texto, posicion_hint, "NOLOCK_EN_TABLA_FISICA",
                 f"Se identificó el uso de WITH (NOLOCK) en la tabla {tabla}, sobre la cual se realiza una "
-                f"actualización. Se recomienda retirar WITH (NOLOCK), ya que SQL Server ignora esta instrucción en "
-                f"la tabla que se actualiza y su uso no es una buena práctica.",
-            )))
+                f"{accion}. Se recomienda retirar WITH (NOLOCK), ya que SQL Server ignora esta instrucción en "
+                f"la tabla {en_la_tabla} y su uso no es una buena práctica.",
+            ))
+            hallazgo.accion = accion
+            hallazgos.append(hallazgo)
     return hallazgos
 
 
@@ -1046,12 +1058,13 @@ def _validar_tipos_entre_temporales(texto: str, limpio: str) -> List[Hallazgo]:
             tipo = re.sub(r"\d+", lambda numero: str(int(numero.group())), tipo)
             posicion = apertura + 1 + desplazamiento + columna.start(1)
             datos = columnas.setdefault(nombre.lower(), {"nombre": nombre, "tipos": {}, "posicion": posicion,
-                                                         "linea_de_tabla": {}})
+                                                         "linea_de_tabla": {}, "posicion_de_tabla": {}})
             tablas = datos["tipos"].setdefault(tipo, [])
             if tabla.lower() not in (t.lower() for t in tablas):
                 tablas.append(tabla)
                 # Línea donde la temporal define la columna («Ir a la línea» del detalle).
                 datos["linea_de_tabla"][(tipo, tabla.lower())] = _linea(texto, posicion)
+                datos["posicion_de_tabla"][(tipo, tabla.lower())] = posicion
 
     # Solo cuentan las temporales que se relacionan (usuaria, 11 nov.: «c1» VARCHAR(2) en #TmpDetalle y
     # VARCHAR(MAX) en #TmpVss, que nunca se cruzan, no es un riesgo): una llena a la otra, se unen con JOIN o
@@ -1071,6 +1084,12 @@ def _validar_tipos_entre_temporales(texto: str, limpio: str) -> List[Hallazgo]:
             for tipo, tablas in datos["tipos"].items()
             if any(t.lower() in cruzadas for t in tablas)
         }
+        # La línea de la tarjeta es la primera de las tablas que se nombran, no la de una tabla descartada por no
+        # cruzarse (usuaria, 8 dic., PRB05 PA_PagosTramas_Ins: decía L67 #MovimientoPago, que no estaba en el texto).
+        posiciones = [datos["posicion_de_tabla"][(tipo, t.lower())]
+                      for tipo, tablas in datos["tipos"].items() for t in tablas]
+        if posiciones:
+            datos["posicion"] = min(posiciones)
 
     # Todas las columnas en una sola observación, una viñeta corta por columna (texto de la usuaria, 7 nov.):
     # «'cCodAge': VARCHAR(3) en 8 tablas temporales y VARCHAR(5) en #FIN». Un tipo en una sola tabla lleva su
@@ -1189,7 +1208,7 @@ def _validar_select_estrella_en_exists(texto: str, limpio: str) -> List[Hallazgo
 
 def _validar_comentarios(texto: str) -> List[Hallazgo]:
     """«Código comentado sin uso»: una sola observación con sus líneas y el texto de la usuaria (8 nov.)."""
-    agrupado = codigo_comentado_agrupado(texto, lambda posicion: _linea(texto, posicion))
+    agrupado = codigo_comentado_agrupado(texto, lambda posicion: _linea(texto, posicion), bloque_con_if=True)
     if not agrupado:
         return []
     posicion, mensaje, lineas = agrupado
@@ -1447,6 +1466,12 @@ def _con_elemento_al_final(elemento: str, hallazgo: Hallazgo) -> Hallazgo:
     return _con_elemento(hallazgo, elemento)
 
 
+def _accion_nolock(grupo: List[Hallazgo]) -> str:
+    """«actualización», «eliminación» o, si el grupo tiene de las dos, «modificación» (NOLOCK_EN_TABLA_FISICA)."""
+    acciones = {getattr(h, "accion", "actualización") for h in grupo}
+    return next(iter(acciones)) if len(acciones) == 1 else "modificación"
+
+
 def _sin_where_que_hacer(grupo: List[Hallazgo]) -> str:
     acciones = {getattr(h, "detalle", "") for h in grupo}
     verbo = "actualizar" if acciones == {"UPDATE"} else "eliminar" if acciones == {"DELETE"} else "modificar"
@@ -1540,10 +1565,10 @@ _AGRUPADAS = {
         fila="Tabla",
     ),
     "NOLOCK_EN_TABLA_FISICA": Plantilla(
-        parrafo="Se identificó el uso de WITH (NOLOCK) en las tablas {casos}, sobre las cuales se realiza una "
-                "actualización.",
-        lista="Se identificó el uso de WITH (NOLOCK) en las siguientes tablas, sobre las cuales se realiza una "
-              "actualización",
+        parrafo=lambda grupo: "Se identificó el uso de WITH (NOLOCK) en las tablas {casos}, sobre las cuales se "
+                              f"realiza una {_accion_nolock(grupo)}.",
+        lista=lambda grupo: "Se identificó el uso de WITH (NOLOCK) en las siguientes tablas, sobre las cuales se "
+                            f"realiza una {_accion_nolock(grupo)}",
         que_hacer=accion_del_primero,
         fila="Tabla",
     ),

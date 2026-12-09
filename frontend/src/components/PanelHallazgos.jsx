@@ -475,7 +475,7 @@ export function PanelHallazgos({
         titulo="Sin observaciones de SQL Server"
         descripcion="El lector oficial de SQL Server no encontró nada que observar en este código."
         pasos={[
-          validacion.alcance === 'estructura'
+          validacion.alcance === 'estructura' || validacion.alcance === 'script'
             ? 'Se revisó que el código se pueda crear y ejecutar'
             : 'Se revisó la estructura, los errores silenciosos y el rendimiento',
           'No hay observaciones de ninguna severidad',
@@ -597,6 +597,9 @@ export function PanelHallazgos({
           )}
           {origen === 'validador' && validacion.alcance === 'estructura' && validadorDisponible && (
             <p className="origen-nota">En Tablas y Diccionarios, el validador muestra solo lo que haría fallar el script.</p>
+          )}
+          {origen === 'validador' && validacion.alcance === 'script' && validadorDisponible && (
+            <p className="origen-nota">En scripts de datos, el validador muestra solo lo que haría fallar el script.</p>
           )}
         </>
       )}

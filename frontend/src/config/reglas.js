@@ -16,7 +16,9 @@ export const ETIQUETAS_SEVERIDAD = {
 export const NOMBRES_REGLAS = {
   // Validación SQL Server (ScriptDom).
   ERROR_SINTAXIS: 'Error de sintaxis',
+  CREATE_SCHEMA_EN_BLOQUE: 'CREATE SCHEMA sin separar con GO',
   INSERT_COLUMNAS_NO_COINCIDEN: 'INSERT con columnas y valores distintos',
+  VALUES_FILAS_DISTINTAS: 'Filas de VALUES con distinta cantidad de valores',
   COLUMNA_REPETIDA_EN_TABLA: 'Columna repetida en la tabla',
   TEMPORAL_CREADA_DOS_VECES: 'Tabla temporal creada dos veces',
   DOS_PRIMARY_KEY: 'Más de una PRIMARY KEY',

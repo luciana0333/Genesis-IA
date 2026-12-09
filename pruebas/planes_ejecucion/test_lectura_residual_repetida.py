@@ -70,7 +70,7 @@ class TestLecturaResidualRepetida(unittest.TestCase):
 
     def test_otro_indice_de_la_misma_tabla_va_aparte(self):
         hallazgo = _residual(_plan(_consulta(18_243), _consulta(41_028, indice="IX_cCtaCod")))[0]
-        self.assertTrue(hallazgo.mensaje.startswith("Se identificaron 2 lecturas residuales elevadas: "))
+        self.assertTrue(hallazgo.mensaje.startswith("Se identificaron 2 lecturas residuales elevadas en 1 tabla: "))
         self.assertEqual(len(hallazgo.nodos), 2)
 
     def test_otra_tabla_va_aparte(self):

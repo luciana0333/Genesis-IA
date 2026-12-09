@@ -6,8 +6,8 @@
 export const esTablaCasosPlan = (hallazgo) => (hallazgo.casosTabla?.filas?.length ?? 0) > 0
   && (hallazgo.casosTabla?.columnas?.length ?? 0) > 0;
 
-// Cifras («2,071,770», «0 / 0», «150 MB», «—»): a la derecha y sin partirse, para compararlas de un vistazo.
-const CIFRA = /^(?:—|[\d.,/\s]+(?:\s?[KMG]B)?)$/;
+// Cifras («2,071,770», «0 – 24,454», «150 MB», «—»): a la derecha y sin partirse, para compararlas de un vistazo.
+const CIFRA = /^(?:—|[\d.,/–\s]+(?:\s?[KMG]B)?)$/;
 
 // «Index Scan (IX_6163)»: el operador arriba y el índice debajo, más chico (los nombres de índice son largos).
 // Varias consultas («18,076 / 18,078 / 18,078»): una cifra por línea, en el mismo orden que «Consultas».
@@ -36,10 +36,10 @@ export function TablaCasosPlan({ casosTabla }) {
       </thead>
       <tbody>
         {filas.map((fila, indice) => (
-          <tr key={fila.join('|')} className={`tabla-tipos-fila${indice % 2 ? ' alterna' : ''}`}>
+          <tr key={indice} className={`tabla-tipos-fila${indice % 2 ? ' alterna' : ''}`}>
             {fila.map((celda, columna) => (
               columna === 0 && columnas[0] === 'Tabla'
-                ? <td key={columnas[columna]} className="tabla-nombre"><code className="tabla-tipos-columna">{celda}</code></td>
+                ? <td key={columnas[columna]} className="tabla-nombre">{celda}</td>  // sin sombreado (usuaria, 8 dic.)
                 : <td key={columnas[columna]} className={deCifras[columna] ? 'tabla-cifra' : 'tabla-detalle-texto'}>
                   <Celda texto={celda} operador={columnas[columna] === 'Operador'} />
                 </td>

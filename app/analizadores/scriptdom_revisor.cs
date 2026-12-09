@@ -357,6 +357,28 @@ public class GenesisBuscaColumnasUnicas : TSqlFragmentVisitor
     }
 }
 
+// CREATE UNIQUE INDEX … ON #T (a, b): clave única de la temporal, aunque se cree después del INSERT.
+public class GenesisBuscaIndicesUnicos : TSqlFragmentVisitor
+{
+    private readonly Dictionary<string, List<HashSet<string>>> claves;
+    public GenesisBuscaIndicesUnicos(Dictionary<string, List<HashSet<string>>> claves) { this.claves = claves; }
+
+    public override void Visit(CreateIndexStatement indice)
+    {
+        if (!indice.Unique || indice.OnName == null || indice.OnName.BaseIdentifier == null) return;
+        string tabla = indice.OnName.BaseIdentifier.Value;
+        if (!tabla.StartsWith("#")) return;
+        var columnas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var columna in indice.Columns)
+            if (columna.Column != null && columna.Column.MultiPartIdentifier != null)
+                columnas.Add(columna.Column.MultiPartIdentifier.Identifiers.Last().Value);
+        if (columnas.Count == 0) return;
+        List<HashSet<string>> lista;
+        if (!claves.TryGetValue(tabla, out lista)) claves[tabla] = lista = new List<HashSet<string>>();
+        lista.Add(columnas);
+    }
+}
+
 public class GenesisBuscaFuncionIdentity : TSqlFragmentVisitor
 {
     public bool Encontrada;
@@ -494,6 +516,14 @@ public class GenesisVisitante : TSqlFragmentVisitor
     // CASE que son el argumento de MAX / MIN / COUNT / AVG / STRING_AGG: el NULL sin ELSE es justo lo que se busca
     // (MAX(CASE WHEN rol = 20 THEN cPersCod END) pasa filas a columnas; un ELSE cambiaría el resultado).
     private readonly HashSet<int> casesEnAgregado = new HashSet<int>();
+    // Claves únicas (PRIMARY KEY / UNIQUE) de las temporales y variables tabla: tabla -> conjuntos de columnas.
+    private readonly Dictionary<string, List<HashSet<string>>> clavesUnicas =
+        new Dictionary<string, List<HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+    // UNION que alimentan un INSERT a una tabla con clave única sobre esas columnas: quitar repetidos es necesario,
+    // con UNION ALL el INSERT fallaría (usuaria, 8 dic., PRB05 ConciliacionDiaria).
+    private readonly HashSet<int> unionesNecesarios = new HashSet<int>();
+    // Consulta en curso, para ver su WHERE desde un CASE.
+    private readonly Stack<QuerySpecification> consultasEnCurso = new Stack<QuerySpecification>();
     private static readonly HashSet<string> AgregadosQueIgnoranNull = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "MAX", "MIN", "COUNT", "COUNT_BIG", "AVG", "STRING_AGG",
@@ -857,6 +887,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
         sentenciasEnCatch = new HashSet<int>();
         concatenaciones = new List<Tuple<int, string>>();
         ejecutaDinamico = xactAbort = anidamientoAvisado = false;
+        clavesUnicas.Clear();
+        // CREATE UNIQUE INDEX sobre una temporal, aunque esté después del INSERT (usuaria, 8 dic., PRB05 Sel_Resumen).
+        lote.Accept(new GenesisBuscaIndicesUnicos(clavesUnicas));
 
         RevisarLista(lote.Statements);
         base.ExplicitVisit(lote);
@@ -1040,6 +1073,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void Visit(CoalesceExpression expresion)
     {
+        // COALESCE(CASE … END, CASE … END): el NULL del CASE sin ELSE es justo lo que hace probar el siguiente valor
+        // (usuaria, 8 dic., PRB05 Sel_Resumen).
+        foreach (var parametro in expresion.Expressions) MarcarCaseConValorPorDefecto(parametro);
         var variable = expresion.Expressions.Count > 0 ? SinParentesis(expresion.Expressions[0]) as VariableReference : null;
         if (variable != null) lecturasNulas.Add(variable.StartOffset);
     }
@@ -1204,11 +1240,30 @@ public class GenesisVisitante : TSqlFragmentVisitor
                     "texto", literal.Value, "queda", literal.Value.Substring(0, declaracion.Largo));
     }
 
+    // Parámetro de ISNULL/COALESCE: el CASE directo, o el CASE dentro de un agregado (ISNULL(SUM(CASE … END), 0)):
+    // si todo da NULL, el valor por defecto lo reemplaza (usuaria, 8 dic., PRB05 PA_PagosSeguros_Ins_PagosSeguros).
+    private void MarcarCaseConValorPorDefecto(ScalarExpression parametro)
+    {
+        var interno = SinParentesis(parametro);
+        var agregado = interno as FunctionCall;
+        if (agregado != null && agregado.CallTarget == null && agregado.OverClause == null
+            && AgregadosConValorPorDefecto.Contains(agregado.FunctionName.Value) && agregado.Parameters.Count == 1)
+            interno = SinParentesis(agregado.Parameters[0]);
+        if (interno is SearchedCaseExpression || interno is SimpleCaseExpression) casesEnAgregado.Add(interno.StartOffset);
+    }
+
+    private static readonly HashSet<string> AgregadosConValorPorDefecto = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "SUM", "AVG", "MAX", "MIN" };
+
     public override void Visit(FunctionCall funcion)
     {
         string nombre = funcion.FunctionName.Value;
         // MAX(CASE … END) y similares: se marca el CASE para no pedirle ELSE (caso real
         // PA_GDD_CredFallidoComiteDetalle_Sel_FallidosGeneral, usuaria 23 nov.).
+        // ISNULL(CASE … END, x): igual que COALESCE, el NULL del CASE se reemplaza (usuaria, 8 dic.).
+        if (funcion.CallTarget == null && string.Equals(nombre, "ISNULL", StringComparison.OrdinalIgnoreCase)
+            && funcion.Parameters.Count == 2)
+            MarcarCaseConValorPorDefecto(funcion.Parameters[0]);
         if (funcion.CallTarget == null && AgregadosQueIgnoranNull.Contains(nombre))
             foreach (var parametro in funcion.Parameters)
             {
@@ -1310,6 +1365,17 @@ public class GenesisVisitante : TSqlFragmentVisitor
                 }
         }
         if (EsTemporal(tabla)) columnasNoNulas[tabla] = noNulas;
+        if (EsTemporal(tabla))
+        {
+            var claves = new List<HashSet<string>>();
+            foreach (var columna in definicion.ColumnDefinitions)
+                if (columna.Constraints.Any(r => r is UniqueConstraintDefinition))
+                    claves.Add(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { columna.ColumnIdentifier.Value });
+            foreach (var unica in definicion.TableConstraints.OfType<UniqueConstraintDefinition>())
+                claves.Add(new HashSet<string>(unica.Columns.Select(c => NombreColumna(c.Column)), StringComparer.OrdinalIgnoreCase));
+            List<HashSet<string>> previas;
+            if (clavesUnicas.TryGetValue(tabla, out previas)) previas.AddRange(claves); else clavesUnicas[tabla] = claves;
+        }
         if (primaryKeys > 1) Agregar("DOS_PRIMARY_KEY", lineaSegundaPk, "tabla", tabla, "cantidad", primaryKeys);
         if (identidades > 1) Agregar("DOS_IDENTITY", lineaSegundaIdentidad, "tabla", tabla, "cantidad", identidades);
         if (EsTemporal(tabla)) columnasDeTablas[tabla] = tipos;
@@ -1469,12 +1535,14 @@ public class GenesisVisitante : TSqlFragmentVisitor
         tablasDelFrom.Push(MapaDelFrom(consulta.FromClause, opcionales));
         opcionalesDelFrom.Push(opcionales);
         consultasConFrom.Push(consulta.FromClause != null);
+        consultasEnCurso.Push(consulta);
         // Una subconsulta dentro de un ON o un WHERE no hereda «estar en una condición»: lo que devuelve su SELECT
         // (SELECT ISNULL(nConsEquivalente, nConsValor) …) no filtra; su propio WHERE vuelve a contar (usuaria, 22 nov.).
         int condicionDeAfuera = profundidadCondicion;
         profundidadCondicion = 0;
         base.ExplicitVisit(consulta);
         profundidadCondicion = condicionDeAfuera;
+        consultasEnCurso.Pop();
         consultasConFrom.Pop();
         opcionalesDelFrom.Pop();
         tablasDelFrom.Pop();
@@ -1642,8 +1710,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
             && !derecha.SelectElements.Any(e => e is SelectStarExpression) && izquierda.SelectElements.Count != derecha.SelectElements.Count)
             Agregar("UNION_COLUMNAS_DISTINTAS", derecha.StartLine, "primera", izquierda.SelectElements.Count,
                     "segunda", derecha.SelectElements.Count, "operacion", union.BinaryQueryExpressionType.ToString().ToUpperInvariant());
-        if (union.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !union.All)
-            Agregar("UNION_SIN_ALL", derecha != null ? derecha.StartLine : union.StartLine);
+        if (union.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !union.All
+            && !unionesNecesarios.Contains(union.StartOffset))
+            Agregar("UNION_SIN_ALL", LineaDelUnion(union));
     }
 
     // CTE con otra cantidad de columnas que su lista (8159) y dos CTE con el mismo nombre (239).
@@ -1724,7 +1793,24 @@ public class GenesisVisitante : TSqlFragmentVisitor
                 for (int i = 0; i < columnas; i++)
                     GuardarOrigen(tabla, NombreColumna(insert.Columns[i]), especificacion.SelectElements[i], especificacion.FromClause);
         }
-        if (columnas == 0) return;  // sin lista de columnas se necesitaría la tabla real
+        if (columnas == 0)
+        {
+            // Sin lista de columnas no se conoce la tabla, pero cada fila del VALUES debe traer la misma cantidad que la
+            // primera (usuaria, 9 dic.; SQL Server: error 10709, comprobado en SQLEXPRESS).
+            var filas = insert.InsertSource as ValuesInsertSource;
+            if (filas != null && filas.RowValues.Count > 1)
+            {
+                int esperados = filas.RowValues[0].ColumnValues.Count;
+                foreach (var fila in filas.RowValues)
+                    if (fila.ColumnValues.Count != esperados)
+                    {
+                        Agregar("VALUES_FILAS_DISTINTAS", fila.StartLine, "tabla", tabla, "esperados", esperados,
+                                "valores", fila.ColumnValues.Count);
+                        break;
+                    }
+            }
+            return;  // sin lista de columnas, lo demás necesitaría la tabla real
+        }
         var valores = insert.InsertSource as ValuesInsertSource;
         if (valores != null)
         {
@@ -1793,7 +1879,47 @@ public class GenesisVisitante : TSqlFragmentVisitor
         else deLaTabla[columnaTemporal] = origen;
     }
 
-    public override void Visit(InsertStatement sentencia) { GuardarSentencia(sentencia, "INSERT"); }
+    public override void Visit(InsertStatement sentencia)
+    {
+        GuardarSentencia(sentencia, "INSERT");
+        MarcarUnionNecesario(sentencia.InsertSpecification);
+    }
+
+    // INSERT INTO #T (a, b) SELECT … UNION SELECT …, con #T que tiene PRIMARY KEY / UNIQUE sobre columnas que el INSERT
+    // llena: el UNION quita los repetidos que harían fallar el INSERT; no se observa (usuaria, 8 dic., PRB05).
+    private void MarcarUnionNecesario(InsertSpecification insercion)
+    {
+        var origen = insercion != null ? insercion.InsertSource as SelectInsertSource : null;
+        var objetivo = insercion != null ? insercion.Target as NamedTableReference : null;
+        string tabla = objetivo != null ? Nombre(objetivo.SchemaObject)
+            : (insercion != null && insercion.Target is VariableTableReference ? ((VariableTableReference)insercion.Target).Variable.Name : null);
+        List<HashSet<string>> claves;
+        if (origen == null || tabla == null || !clavesUnicas.TryGetValue(tabla, out claves) || claves.Count == 0) return;
+        var llenadas = new HashSet<string>(insercion.Columns.Select(c => NombreColumna(c)), StringComparer.OrdinalIgnoreCase);
+        bool todas = insercion.Columns.Count == 0;  // sin lista: llena todas las columnas
+        if (!claves.Any(clave => todas || clave.All(llenadas.Contains))) return;
+        MarcarUniones(origen.Select);
+    }
+
+    private void MarcarUniones(QueryExpression consulta)
+    {
+        while (consulta is QueryParenthesisExpression) consulta = ((QueryParenthesisExpression)consulta).QueryExpression;
+        var union = consulta as BinaryQueryExpression;
+        if (union == null || union.BinaryQueryExpressionType != BinaryQueryExpressionType.Union) return;
+        unionesNecesarios.Add(union.StartOffset);
+        MarcarUniones(union.FirstQueryExpression);
+        MarcarUniones(union.SecondQueryExpression);
+    }
+
+    // Línea de la palabra UNION (no la del SELECT que sigue).
+    private static int LineaDelUnion(BinaryQueryExpression union)
+    {
+        var tokens = union.ScriptTokenStream;
+        if (tokens != null && union.FirstQueryExpression != null && union.SecondQueryExpression != null)
+            for (int i = union.FirstQueryExpression.LastTokenIndex + 1; i < union.SecondQueryExpression.FirstTokenIndex; i++)
+                if (tokens[i].TokenType == TSqlTokenType.Union) return tokens[i].Line;
+        return union.StartLine;
+    }
     public override void Visit(UpdateStatement sentencia) { GuardarSentencia(sentencia, "UPDATE"); }
     public override void Visit(DeleteStatement sentencia) { GuardarSentencia(sentencia, "DELETE"); }
 
@@ -2412,8 +2538,50 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     private void RevisarCaseSinElse(TSqlFragment caso, ScalarExpression sino)
     {
-        if (sino == null && !casesEnAgregado.Contains(caso.StartOffset)) Agregar("CASE_SIN_ELSE", caso.StartLine);
+        if (sino == null && !casesEnAgregado.Contains(caso.StartOffset) && !WhereCubreElCase(caso as SimpleCaseExpression)
+            && !DevuelveLoComparado(caso as SearchedCaseExpression))
+            Agregar("CASE_SIN_ELSE", caso.StartLine);
     }
+
+    // «CASE WHEN MIN(x) = MAX(x) THEN MAX(x) END» o «CASE WHEN A.c <> C.c THEN A.c END»: un solo WHEN que devuelve el
+    // mismo valor que compara; es un «solo si…» a propósito, como un NULLIF (usuaria, 8 dic., PRB05 Sel_Resumen).
+    private static bool DevuelveLoComparado(SearchedCaseExpression caso)
+    {
+        if (caso == null || caso.WhenClauses.Count != 1) return false;
+        var entonces = SinParentesis(caso.WhenClauses[0].ThenExpression);
+        if (entonces == null || entonces is Literal || entonces is VariableReference) return false;
+        string valor = System.Text.RegularExpressions.Regex.Replace(Texto(entonces), @"\s+", "");
+        string condicion = System.Text.RegularExpressions.Regex.Replace(Texto(caso.WhenClauses[0].WhenExpression), @"\s+", "");
+        return System.Text.RegularExpressions.Regex.IsMatch(condicion,
+            @"(?<![\w@#.\[])" + System.Text.RegularExpressions.Regex.Escape(valor) + @"(?![\w.\]])",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    // CASE x WHEN 1 … WHEN 2 … WHEN 5 … END con «x IN (1, 2, 5)» en el WHERE de la misma consulta: toda fila cumple
+    // un WHEN, nunca da NULL; el ELSE sobra (usuaria, 8 dic., PRB05 ConciliacionDiaria).
+    private bool WhereCubreElCase(SimpleCaseExpression caso)
+    {
+        if (caso == null || consultasEnCurso.Count == 0 || consultasEnCurso.Peek().WhereClause == null) return false;
+        var columna = SinParentesis(caso.InputExpression) as ColumnReferenceExpression;
+        if (columna == null) return false;
+        var cuandos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cuando in caso.WhenClauses)
+        {
+            var valor = SinParentesis(cuando.WhenExpression) as Literal;
+            if (valor == null || valor is NullLiteral) return false;
+            cuandos.Add(valor.Value);
+        }
+        string nombre = Texto(columna);
+        foreach (var condicion in CondicionesConAnd(consultasEnCurso.Peek().WhereClause.SearchCondition))
+        {
+            var en = condicion as InPredicate;
+            if (en == null || en.NotDefined || en.Subquery != null || en.Values.Count == 0) continue;
+            if (!string.Equals(Texto(SinParentesis(en.Expression)), nombre, StringComparison.OrdinalIgnoreCase)) continue;
+            if (en.Values.All(v => SinParentesis(v) is Literal && cuandos.Contains(((Literal)SinParentesis(v)).Value))) return true;
+        }
+        return false;
+    }
+
 
     public override void Visit(BinaryExpression expresion)
     {

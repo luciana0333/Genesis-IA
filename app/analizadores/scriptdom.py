@@ -419,6 +419,45 @@ def _con_comentario_sin_apertura(errores: List[Hallazgo], sql: str) -> List[Hall
     return [hallazgo] + [h for h in errores if h.linea > linea_cierre]
 
 
+# «CREATE SCHEMA X» dentro de BEGIN TRY / BEGIN TRANSACTION (usuaria, 8 dic., PRB05 102PSN2026_SCHEMA.sql): SQL
+# Server exige que sea la única instrucción de su lote (comprobado en SQLEXPRESS: error 156 «cerca de SCHEMA»).
+# No es grave (no crea nada a medias): una sola observación media con la recomendación de separarlo con GO, en lugar
+# de los errores de sintaxis de esa línea.
+REGLA_CREATE_SCHEMA = "CREATE_SCHEMA_EN_BLOQUE"
+_CREATE_SCHEMA = re.compile(r"\bCREATE\s+SCHEMA\s+(\[?[A-Za-z_][\w]*\]?)", re.IGNORECASE)
+_SEPARADOR_GO = re.compile(r"^[ \t]*GO[ \t]*(?:--[^\n]*)?$", re.IGNORECASE | re.MULTILINE)
+
+
+def _sin_comentarios(sql: str) -> str:
+    """El texto con los comentarios cambiados por espacios (mismas posiciones y líneas)."""
+    def blanco(match):
+        return re.sub(r"[^\n]", " ", match.group(0))
+    return re.sub(r"/\*.*?\*/|--[^\n]*", blanco, sql, flags=re.DOTALL)
+
+
+def _con_create_schema_en_bloque(errores: List[Hallazgo], sql: str) -> List[Hallazgo]:
+    if not errores:
+        return errores
+    limpio = _sin_comentarios(sql)
+    cortes = [0] + [m.end() for m in _SEPARADOR_GO.finditer(limpio)]
+    resultado = list(errores)
+    for match in _CREATE_SCHEMA.finditer(limpio):
+        inicio_lote = max(c for c in cortes if c <= match.start())
+        if not limpio[inicio_lote:match.start()].strip():
+            continue  # está solo al inicio de su lote: correcto
+        linea = linea_de(sql, match.start())
+        if not any(h.regla == "ERROR_SINTAXIS" and h.linea == linea for h in resultado):
+            continue
+        esquema = match.group(1).strip("[]")
+        hallazgo = _hallazgo(linea, REGLA_CREATE_SCHEMA,
+                             f"Se identificó la creación del esquema {esquema} dentro de un bloque con otras "
+                             f"instrucciones (BEGIN TRY / BEGIN TRANSACTION). Se recomienda ejecutar CREATE SCHEMA "
+                             f"por separado y finalizarlo con GO, ya que SQL Server exige que sea la única "
+                             f"instrucción de su bloque.", Severidad.MEDIO)
+        resultado = [h for h in resultado if not (h.regla == "ERROR_SINTAXIS" and h.linea == linea)] + [hallazgo]
+    return sorted(resultado, key=lambda h: h.linea)
+
+
 def validar_estructura(sql: str) -> Optional[List[Hallazgo]]:
     """
     Validación SQL Server: errores de sintaxis y, si no hay, lo que revisa el árbol de ScriptDom (lo que hace
@@ -434,6 +473,7 @@ def validar_estructura(sql: str) -> Optional[List[Hallazgo]]:
         for error in lectura["errores"]
     ]
     hallazgos = _con_comentario_sin_apertura(hallazgos, sql)
+    hallazgos = _con_create_schema_en_bloque(hallazgos, sql)
     for hallazgo in hallazgos:
         # El texto de la línea citada puede traer puntos: se indica dónde empieza el «Qué hacer» (23 nov.).
         que_hacer = _INICIO_QUE_HACER.search(hallazgo.mensaje)

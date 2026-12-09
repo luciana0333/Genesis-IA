@@ -16,6 +16,7 @@ from app.analizadores.planes_ejecucion.reglas_reporte import (
     _lectura_residual,
     _nombre_operador,
     _tiempo_superado,
+    TABLA_DESDE,
     tabla_casos,
 )
 from app.analizadores.planes_ejecucion.diagrama import _kb
@@ -271,15 +272,20 @@ def _spill(sentencias: List[Dict]) -> List[Hallazgo]:
                    f"alertas por spill dentro del procedimiento, ya que pueden ocasionar impactos en TempDB y afectar "
                    f"el rendimiento.")
     hallazgo = _hallazgo("SPILL_TEMPDB_DETECTADO", Severidad.ALTO, mensaje, casos)
-    # Desde 4: Consulta | Operador | Tabla | Páginas en TempDB (usuaria, 8 dic.).
-    # La columna «Tabla» solo si algún operador la tiene (un Sort o un Hash Match no la tienen).
-    con_tabla = any(c["nodo"].get("objeto") for c in casos)
-    hallazgo.casosTabla = tabla_casos(
-        ["Consulta", "Operador"] + (["Tabla"] if con_tabla else []) + ["Páginas en TempDB"], [
-            [str(c["consulta"]), _nombre_operador(c["nodo"])]
-            + ([c["nodo"].get("objeto") or "—"] if con_tabla else [])
-            + [_cifra(c["datos"]["escritas"]) if c["datos"].get("escritas") is not None else "—"]
-            for c in casos])
+    # Desde 4: una fila por operador, Operador | Veces | Páginas en TempDB (total) (usuaria, 8 dic.: «más corto,
+    # más directo»). La consulta de cada caso sigue en la imagen del plan; el mensaje mantiene el detalle.
+    por_operador: Dict[str, List[Dict]] = {}
+    for c in casos:
+        por_operador.setdefault(_nombre_operador(c["nodo"]), []).append(c)
+
+    def paginas(grupo: List[Dict]) -> str:
+        escritas = [c["datos"]["escritas"] for c in grupo if c["datos"].get("escritas") is not None]
+        return _cifra(sum(escritas)) if escritas else "—"
+
+    hallazgo.casosTabla = ({"columnas": ["Operador", "Veces", "Páginas en TempDB"],
+                            "filas": [[operador, str(len(grupo)), paginas(grupo)]
+                                      for operador, grupo in por_operador.items()]}
+                           if len(casos) >= TABLA_DESDE else None)
     return [hallazgo]
 
 
@@ -355,9 +361,9 @@ def _memoria(sentencias: List[Dict]) -> List[Hallazgo]:
                 f"Corregir las sobreestimaciones de memoria, {motivo}")
 
     def tabla_de(grupo: List[Dict]) -> Optional[Dict]:
-        # Desde 4: Consulta | Reservada | Utilizada (usuaria, 8 dic.).
-        return tabla_casos(["Consulta", "Memoria reservada", "Memoria utilizada"], [
-            [str(c["consulta"]), c["datos"].get("concedida") or "—", c["datos"].get("usada") or "—"] for c in grupo])
+        # Desde 4: solo Memoria reservada | Memoria utilizada (usuaria, 8 dic.); la consulta ya está en la imagen.
+        return tabla_casos(["Memoria reservada", "Memoria utilizada"], [
+            [c["datos"].get("concedida") or "—", c["datos"].get("usada") or "—"] for c in grupo])
 
     hallazgos = []
     if casos:

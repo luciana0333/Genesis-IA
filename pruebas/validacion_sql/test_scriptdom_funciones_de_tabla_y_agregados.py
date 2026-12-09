@@ -70,7 +70,7 @@ class CaseSinElseEnAgregados(unittest.TestCase):
         casos = {
             "en el SELECT": "SELECT CASE WHEN a.n = 1 THEN 'A' END FROM dbo.T a WITH (NOLOCK)",
             "dentro de SUM": "SELECT SUM(CASE WHEN a.n = 1 THEN a.nMonto END) FROM dbo.T a WITH (NOLOCK)",
-            "anidado en otra función": "SELECT MAX(ISNULL(CASE WHEN a.n = 1 THEN a.c END, '')) FROM dbo.T a WITH (NOLOCK)",
+            "anidado en otra función": "SELECT MAX(UPPER(CASE WHEN a.n = 1 THEN a.c END)) FROM dbo.T a WITH (NOLOCK)",
             "CASE suelto junto a un MAX": "SELECT MAX(a.c), CASE WHEN a.n = 1 THEN 'A' END FROM dbo.T a WITH (NOLOCK) GROUP BY a.n",
         }
         for nombre, sql in casos.items():

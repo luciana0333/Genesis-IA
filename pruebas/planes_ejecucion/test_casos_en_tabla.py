@@ -44,8 +44,9 @@ class TestCasosEnTabla(unittest.TestCase):
 
     def test_cuatro_spills_en_tabla_sin_columna_tabla(self):
         hallazgo = _reglas(_plan("".join(_spill(n, 100 * n) for n in range(1, 5))))["SPILL_TEMPDB_DETECTADO"]
-        self.assertEqual(hallazgo.casosTabla["columnas"], ["Consulta", "Operador", "Páginas en TempDB"])
-        self.assertEqual(hallazgo.casosTabla["filas"][3], ["1", "Sort", "400"])
+        # Una fila por operador con las veces y el total de páginas (usuaria, 8 dic.).
+        self.assertEqual(hallazgo.casosTabla["columnas"], ["Operador", "Veces", "Páginas en TempDB"])
+        self.assertEqual(hallazgo.casosTabla["filas"], [["Sort", "4", "1,000"]])
         self.assertIn("Se identificaron 4 spills a TempDB", hallazgo.mensaje)  # el texto sigue completo (Copiar)
 
     def test_tres_spills_solo_texto(self):
@@ -55,9 +56,38 @@ class TestCasosEnTabla(unittest.TestCase):
     def test_cuatro_lecturas_residuales_en_tabla(self):
         xml = _plan("".join(_scan(n, f"T{n}", 2_000_000, n) for n in range(1, 5)))
         hallazgo = _reglas(xml)["LECTURA_RESIDUAL_ELEVADA"]
-        self.assertEqual(hallazgo.casosTabla["columnas"],
-                         ["Tabla", "Operador", "Consultas", "Filas leídas", "Filas devueltas"])
-        self.assertEqual(hallazgo.casosTabla["filas"][0], ["[dbo].[T1]", "Index Scan (IX_T1)", "1", "2,000,000", "1"])
+        self.assertEqual(hallazgo.casosTabla["columnas"], ["Tabla", "Filas leídas", "Filas devueltas"])
+        self.assertEqual(hallazgo.casosTabla["filas"][0], ["[dbo].[T1]", "2,000,000", "1"])
+
+    def test_misma_tabla_una_fila_con_rango(self):
+        # Solo Tabla | Filas leídas | Filas devueltas (usuaria, 8 dic.): la misma tabla en varios casos va en una fila,
+        # con la lectura más alta y el rango de devueltas.
+        scan = _scan(9, "T1", 2_500_000, 24_454).replace("IX_T1", "IX_OTRO")
+        xml = _plan("".join(_scan(n, f"T{n}", 2_000_000, 0) for n in range(1, 5)) + scan)
+        hallazgo = _reglas(xml)["LECTURA_RESIDUAL_ELEVADA"]
+        self.assertTrue(hallazgo.mensaje.startswith("Se identificaron 5 lecturas residuales elevadas en 4 tablas: "))
+        filas = hallazgo.casosTabla["filas"]
+        self.assertEqual(len(filas), 4)
+        self.assertEqual(filas[0], ["[dbo].[T1]", "2,500,000", "0 – 24,454"])
+
+
+class TestCasosEnTablaReportes(unittest.TestCase):
+    """Reportes usa la misma lectura residual (usuaria, 8 dic.: «¿también aplicaste para reportes?»)."""
+
+    def test_misma_tabla_en_reportes(self):
+        from app.analizadores.planes_ejecucion.reglas_reporte import analizar_plan_reporte
+        scan = _scan(9, "T1", 2_500_000, 24_454).replace("IX_T1", "IX_OTRO")
+        xml = _plan("".join(_scan(n, f"T{n}", 2_000_000, 0) for n in range(1, 5)) + scan)
+        hallazgo = {h.regla: h for h in analizar_plan_reporte(construir_diagrama(xml))}["LECTURA_RESIDUAL_ELEVADA"]
+        self.assertTrue(hallazgo.mensaje.startswith("Se identificaron 5 lecturas residuales elevadas en 4 tablas: "))
+        self.assertEqual(hallazgo.casosTabla["columnas"], ["Tabla", "Filas leídas", "Filas devueltas"])
+        self.assertEqual(hallazgo.casosTabla["filas"][0], ["[dbo].[T1]", "2,500,000", "0 – 24,454"])
+
+    def test_tres_lecturas_solo_texto_en_reportes(self):
+        from app.analizadores.planes_ejecucion.reglas_reporte import analizar_plan_reporte
+        xml = _plan("".join(_scan(n, f"T{n}", 2_000_000, 0) for n in range(1, 4)))
+        hallazgo = {h.regla: h for h in analizar_plan_reporte(construir_diagrama(xml))}["LECTURA_RESIDUAL_ELEVADA"]
+        self.assertIsNone(hallazgo.casosTabla)
 
 
 if __name__ == "__main__":

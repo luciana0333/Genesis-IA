@@ -1623,15 +1623,15 @@
 .ts-bloque { padding: 11px 14px; border-radius: 4px; background: #f5f7fb; }
 :root[data-theme="dark"] .ts-bloque { background: rgba(255, 255, 255, 0.04); }
 .ts-bloque-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+/* Mismo tamaño y letra que las tablas de casos del plan (usuaria, 8 dic.: «ese tamaño de letra, aplícalo aquí»). */
 .ts-bloque-tabla {
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.84rem;
-  font-weight: 700;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .ts-bloque-tamano { margin-left: auto; color: var(--text-secondary); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ts-bloque-tamano b { color: var(--text-primary); font-weight: 700; }
+.ts-bloque-tamano b { color: var(--text-secondary); font-weight: 400; }
 /* Acción repetida por tabla: enlace discreto alineado a la derecha (usuaria, 7 nov.). */
 .ts-ver-imagen {
   display: inline-flex;

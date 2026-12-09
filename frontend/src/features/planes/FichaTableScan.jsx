@@ -40,7 +40,7 @@ function BloqueTabla({ tabla, regla, sentencias, archivo, onIrAlPlan }) {
   return (
     <li className="ts-bloque">
       <div className="ts-bloque-fila">
-        <code className="ts-bloque-tabla">{tabla.tabla}</code>
+        <span className="ts-bloque-tabla">{tabla.tabla}</span>
         {tamano && <span className="ts-bloque-tamano"><b>{tamano}</b> filas</span>}
         {hayImagen && (
           <button type="button" className="ts-ver-imagen" aria-expanded={visible} onClick={alVer}>

@@ -12,13 +12,14 @@ def _reglas(sql):
 
 
 class TestScripts(unittest.TestCase):
-    """Scripts de datos (usuaria, 29 nov.): buenas prácticas sin nombre ni encabezado; transacción con COMMIT y ROLLBACK
-    (y recomendarla si no la hay); tabla sin esquema; INSERT a tabla física sin columnas. Lo masivo no se observa."""
+    """Scripts de datos. Desde el 8 dic. (usuaria, PRB05: «el script no es tan crítico, solo cosas puntuales») se revisa
+    solo una lista cerrada: SELECT *, SELECT INTO, variables sin usar, código comentado, transacción con COMMIT y
+    ROLLBACK, RAISERROR → THROW y LTRIM/RTRIM → TRIM. Lo masivo no se observa."""
 
     def test_scripts_reales_de_la_usuaria(self):
         update = ("UPDATE E SET\nE.DESTINO=CD.cDescripcionDestino\n FROM BI_CARTERA E with (nolock) \n"
                   " INNER JOIN DBCMACICA.DBO.creddestinos CD WITH(NOLOCK)\nON CD.nCodDestino = E.nColocDestino")
-        self.assertEqual(_reglas(update), ["NOLOCK_EN_TABLA_FISICA", "SCRIPT_SIN_TRANSACCION", "SCRIPT_TABLA_SIN_ESQUEMA"])
+        self.assertEqual(_reglas(update), [])
         insert = TRY.format(cuerpo="  INSERT INTO dbo.IdentificacionClienteOpeConfig (cOpeCod, nMoneda) VALUES ('300446', 1), "
                                    "('300446', 2);")
         self.assertEqual(_reglas(insert), [])
@@ -30,30 +31,24 @@ class TestScripts(unittest.TestCase):
         self.assertEqual(_reglas(TRY.format(cuerpo="  INSERT INTO dbo.Parametro (nId, cNombre) VALUES\n" + filas + ";")), [])
 
     def test_transaccion(self):
-        self.assertEqual(_reglas("UPDATE dbo.P SET c = 1 WHERE n = 1"), ["SCRIPT_SIN_TRANSACCION"])
         self.assertEqual(_reglas("BEGIN TRAN\nUPDATE dbo.P SET c = 1 WHERE n = 1\nCOMMIT"), ["SCRIPT_TRANSACCION_SIN_ROLLBACK"])
         self.assertIn("TRANSACCION_SIN_COMMIT", _reglas("BEGIN TRAN\nUPDATE dbo.P SET c = 1 WHERE n = 1\nROLLBACK"))
-        # Solo temporales, variables de tabla o consultas: no hace falta transacción.
-        self.assertEqual(_reglas("CREATE TABLE #T (nId INT)\nINSERT INTO #T (nId) VALUES (1)\nSELECT nId FROM #T"), [])
-        self.assertEqual(_reglas("SELECT nId FROM dbo.Cliente WITH (NOLOCK) WHERE nId = 1"), [])
+        # Sin transacción ya no se recomienda ponerla (8 dic.).
+        self.assertEqual(_reglas("UPDATE dbo.P SET c = 1 WHERE n = 1"), [])
 
-    def test_tabla_sin_esquema(self):
-        hallazgo = next(h for h in verificar_script(TRY.format(cuerpo="  UPDATE Cliente SET n = 1 WHERE i = 1;\n"
-                                                                      "  DELETE FROM Parametro WHERE i = 2;"))
-                        if h.regla == "SCRIPT_TABLA_SIN_ESQUEMA")
-        self.assertIn("las tablas Cliente y Parametro", hallazgo.mensaje)
-        self.assertEqual(hallazgo.lineas, [3, 4])
-        sin_falsos = {
-            "alias": "DELETE C FROM dbo.Cliente C INNER JOIN dbo.Baja B ON B.nId = C.nId",
-            "cte": ";WITH P AS (SELECT nId FROM dbo.C WITH (NOLOCK))\nUPDATE C SET n = 2 FROM dbo.C C INNER JOIN P ON P.nId = C.nId",
-            "temporal y variable": "CREATE TABLE #T (n INT)\nDECLARE @V TABLE (n INT)\nINSERT INTO @V (n) SELECT n FROM #T",
-            "función de tabla": "INSERT INTO dbo.L (c) SELECT value FROM STRING_SPLIT('a,b', ',')",
-            "output": "UPDATE dbo.C SET n = 1 OUTPUT inserted.nId INTO @Cambios (nId) WHERE nId = 5",
-            "base..tabla (otra regla)": "UPDATE DBCMACICA..Cliente SET n = 1 WHERE i = 1",
+    def test_lo_que_se_revisa(self):
+        casos = {
+            "SELECT_ESTRELLA_PROHIBIDO": "  SELECT * FROM dbo.C WITH (NOLOCK) WHERE i = 1;",
+            "SELECT_INTO_PROHIBIDO": "  SELECT nId INTO #T FROM dbo.C WITH (NOLOCK) WHERE i = 1;\n  SELECT nId FROM #T;",
+            "VARIABLE_DECLARADA_SIN_USO": "  DECLARE @nSinUso INT;\n  UPDATE dbo.C SET n = 1 WHERE i = 1;",
+            "CODIGO_SQL_COMENTADO": "  --UPDATE dbo.C SET n = 2 WHERE i = 1\n  UPDATE dbo.C SET n = 1 WHERE i = 1;",
+            "LTRIM_RTRIM_PROHIBIDO": "  UPDATE dbo.C SET c = LTRIM(RTRIM(c)) WHERE i = 1;",
+            "IN_CON_UN_SOLO_VALOR": "  UPDATE dbo.C SET n = 1 WHERE cEstado IN ('A');",
+            "SCRIPT_INSERT_SIN_COLUMNAS": "  INSERT INTO dbo.Producto VALUES (1, 'Ahorro', 1), (2, 'Credito', 1);",
         }
-        for caso, sql in sin_falsos.items():
-            with self.subTest(caso=caso):
-                self.assertNotIn("SCRIPT_TABLA_SIN_ESQUEMA", _reglas(TRY.format(cuerpo=sql)))
+        for regla, cuerpo in casos.items():
+            with self.subTest(regla=regla):
+                self.assertIn(regla, _reglas(TRY.format(cuerpo=cuerpo)))
 
     def test_insert_sin_columnas(self):
         self.assertIn("SCRIPT_INSERT_SIN_COLUMNAS", _reglas(TRY.format(cuerpo="  INSERT INTO dbo.Parametro VALUES (26, 'N');")))
@@ -96,26 +91,19 @@ class TestScripts(unittest.TestCase):
                           ("dbo.P", ["SELECT"], 1)])
         self.assertEqual(len(hallazgo.lineas), 4)
 
-    def test_no_sugiere_nolock_al_leer_la_tabla_despues_de_insertar(self):
-        """62PSO2026_Constante (usuaria, 7 dic.): «INSERT INTO Seguridad.M_Contenedor …» y luego el MAX del Id en esa
-        misma tabla. Con NOLOCK el MAX podría traer el Id sin confirmar de otra sesión."""
-        insert_y_max = ("  INSERT INTO Seguridad.M_Contenedor (cCod, cNombre) VALUES ('016102', 'BCRP');\n"
-                        "  DECLARE @nIdConten INT = (SELECT MAX(nIdConten) FROM Seguridad.M_Contenedor);\n"
-                        "  INSERT INTO Seguridad.M_Elemento (nIdConten, cNombre) VALUES (@nIdConten, 'A');")
-        self.assertNotIn("NOLOCK_POR_EVALUAR", _reglas(TRY.format(cuerpo=insert_y_max)))
-        sin_falsos_negativos = {
-            # Se lee ANTES de insertar: se sigue sugiriendo.
-            "lectura antes del insert": "  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Lote);\n"
-                                        "  INSERT INTO dbo.Lote (nId) VALUES (@n + 1);",
-            # Se inserta en otra tabla: se sigue sugiriendo.
-            "otra tabla": "  INSERT INTO dbo.Lote (nId) VALUES (1);\n  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Cliente);",
-            # Insertar en una temporal con el mismo nombre no cuenta.
-            "temporal": "  CREATE TABLE #Lote (nId INT);\n  INSERT INTO #Lote (nId) VALUES (1);\n"
-                        "  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Lote);",
+    def test_lo_que_ya_no_se_revisa(self):
+        """Antes del 8 dic. salían; ahora no (tabla sin esquema, INSERT sin columnas, NOLOCK, VARCHAR(MAX), CAST en JOIN,
+        temporal sin uso, sin WHERE…)."""
+        casos = {
+            "tabla sin esquema": "  UPDATE Cliente SET n = 1 WHERE i = 1;",
+            "nolock por evaluar": "  DECLARE @n INT = (SELECT MAX(nId) FROM dbo.Lote);\n  INSERT INTO dbo.Lote (nId) VALUES (@n + 1);",
+            "varchar max": "  DECLARE @c VARCHAR(MAX) = 'x';\n  UPDATE dbo.C SET c = @c WHERE i = 1;",
+            "cast en join": "  UPDATE A SET n = 1 FROM dbo.A A INNER JOIN dbo.B B ON CAST(B.c AS INT) = A.n;",
+            "temporal sin uso": "  CREATE TABLE #T (n INT);\n  UPDATE dbo.C SET n = 1 WHERE i = 1;",
         }
-        for caso, cuerpo in sin_falsos_negativos.items():
+        for caso, cuerpo in casos.items():
             with self.subTest(caso=caso):
-                self.assertIn("NOLOCK_POR_EVALUAR", _reglas(TRY.format(cuerpo=cuerpo)))
+                self.assertEqual(_reglas(TRY.format(cuerpo=cuerpo)), [])
 
     def test_en_procedimientos_el_insert_no_cuenta(self):
         """Solo scripts: en un procedimiento leer después de un INSERT se sigue observando (regla de siempre)."""
@@ -129,9 +117,6 @@ class TestScripts(unittest.TestCase):
         sin_uso = next(h for h in hallazgos if h.regla == "VARIABLE_DECLARADA_SIN_USO")
         self.assertIn("dentro del script", sin_uso.mensaje)
 
-    def test_buenas_practicas_de_siempre(self):
-        self.assertIn("LTRIM_RTRIM_PROHIBIDO", _reglas(TRY.format(cuerpo="  UPDATE dbo.C SET c = LTRIM(RTRIM(c)) WHERE i = 1;")))
-        self.assertIn("MODIFICACION_SIN_WHERE", _reglas(TRY.format(cuerpo="  UPDATE dbo.C SET n = 1;")))
 
 
 class TestTextoDeColumnaNoEsSqlDinamico(unittest.TestCase):

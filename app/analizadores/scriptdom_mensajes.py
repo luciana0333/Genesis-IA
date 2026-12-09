@@ -31,6 +31,14 @@ def _cantidad(numero: int, singular: str, plural: str) -> str:
 
 
 # --- 1 · Haría fallar el script (crítico) --------------------------------------------------------------
+def _values_filas(h: Dict) -> Partes:
+    esperados, valores = int(h["esperados"]), int(h["valores"])
+    tabla = f" {h['tabla']}" if h.get("tabla") else ""
+    return (f"Se identificó un INSERT INTO{tabla} cuya primera fila de VALUES envía "
+            f"{_cantidad(esperados, 'valor', 'valores')}, pero otra fila envía {_cantidad(valores, 'valor', 'valores')}.",
+            "Igualar la cantidad de valores en todas las filas, ya que SQL Server no ejecutará el INSERT (error 10709).")
+
+
 def _insert(h: Dict) -> Partes:
     columnas, valores = int(h["columnas"]), int(h["valores"])
     es_select = h.get("origen") == "SELECT"
@@ -890,6 +898,7 @@ def _case_sin_else(h: Dict) -> Partes:
 # tipo -> (severidad, mensaje)
 MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "INSERT_COLUMNAS_NO_COINCIDEN": (Severidad.CRITICO, _insert),
+    "VALUES_FILAS_DISTINTAS": (Severidad.ALTO, _values_filas),  # alto, no crítico (usuaria, 9 dic.)
     "FUNCION_CON_TRANSACCION": (Severidad.CRITICO, _funcion_con_transaccion),
     "FUNCION_CON_TEMPORAL": (Severidad.CRITICO, _funcion_con_temporal),
     "COLUMNA_REPETIDA_EN_TABLA": (Severidad.CRITICO, _columna_repetida),
@@ -1078,6 +1087,11 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     "CONVERSION_PREVISIBLE": ("comparaciones de columnas de texto con valores de otro tipo",
                               lambda h: f"{h['columna']} con {h['otro']} ({h['tipoDato']})", None),
     "COUNT_EN_LUGAR_DE_EXISTS": ("COUNT(*) para saber si hay registros", lambda h: h["comparacion"], None),
+    "VALUES_FILAS_DISTINTAS": (
+        "INSERT con filas de VALUES de distinta cantidad de valores",
+        lambda h: (f"{h.get('tabla') or 'INSERT'} ({_cantidad(int(h['esperados']), 'valor', 'valores')} en la primera "
+                   f"fila y {_cantidad(int(h['valores']), 'valor', 'valores')} en otra)"),
+        None),
     "INSERT_COLUMNAS_NO_COINCIDEN": (
         "INSERT con distinta cantidad de columnas y valores",
         lambda h: (f"{h.get('tabla') or 'INSERT'} ({_cantidad(int(h['columnas']), 'columna', 'columnas')} y "
@@ -1143,6 +1157,7 @@ _CUENTA_CASOS = {
     "ASIGNACION_VARIAS_FILAS", "BETWEEN_FECHA_SIN_HORA", "COMPARACION_CON_NULL", "CONVERSION_PREVISIBLE",
     "CONVERSION_PREVISIBLE_VALIDAR",
     "COUNT_EN_LUGAR_DE_EXISTS", "INSERT_COLUMNAS_NO_COINCIDEN", "ISNULL_EN_CONDICION", "ISNULL_TRUNCA",
+    "VALUES_FILAS_DISTINTAS",
     "PUNTO_Y_COMA_ANTES_DE_WITH", "PUNTO_Y_COMA_FALTANTE", "TAMANO_FUERA_DE_RANGO", "VARCHAR_SIN_TAMANO",
     "NOT_IN_SUBCONSULTA", "THROW_TOMADO_COMO_TRANSACCION", "BREAK_FUERA_DE_WHILE", "ROWCOUNT_DESPUES_DE_OTRA",
     "SUBCONSULTAS_A_APPLY", "ISNULL_EN_COLUMNA_NOT_NULL", "UNION_COLUMNAS_DISTINTAS", "TEXTO_MAS_LARGO_QUE_VARIABLE",
@@ -1191,6 +1206,8 @@ _QUE_HACER_EN_PLURAL = {
                                 "primer registro y COUNT(*) los cuenta todos.",
     "INSERT_COLUMNAS_NO_COINCIDEN": "Igualar la cantidad de columnas y de valores en cada INSERT, ya que SQL Server no "
                                     "los ejecutará.",
+    "VALUES_FILAS_DISTINTAS": "Igualar la cantidad de valores en todas las filas de cada VALUES, ya que SQL Server no "
+                              "ejecutará esos INSERT (error 10709).",
     "ISNULL_EN_CONDICION": "Se recomienda validar si las columnas aceptan valores nulos con la consulta adjunta, ya que, "
                            "si no los aceptan, el ISNULL no es necesario y en una condición impide usar el índice.",
     "ISNULL_TRUNCA": "Usar COALESCE o ampliar el tamaño de las variables, ya que ISNULL corta el texto al tamaño de la "
