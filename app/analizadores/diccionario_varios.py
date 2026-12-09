@@ -61,16 +61,51 @@ def separar_objetos(texto: str, encabezado: Pattern, nombre_de: Callable) -> Lis
     ]
 
 
-def es_otro_objeto(nombre: str, claves: List[str]) -> bool:
+def es_otro_objeto(nombre: str, claves: List[str], documentados: Tuple[str, ...] = (),
+                   con_descripcion: Tuple[str, ...] = ()) -> bool:
     """
     True si el @level1name es de un objeto que no está en el script (otro procedimiento u otra tabla);
     False si coincide o se parece mucho a uno del script (nombre mal escrito: lo dice la revisión de ese objeto).
+    `documentados`: nombres que el diccionario documenta; `con_descripcion`: los que tienen su propia descripción
+    de objeto (sin @level2name).
     """
     clave = _limpiar(nombre or "")
     claves = [_limpiar(c) for c in claves]
     if not clave or clave in claves:
         return False
-    return max((difflib.SequenceMatcher(None, clave, otra).ratio() for otra in claves), default=0) < 0.85
+    if any(_sin_sufijo(clave, otra, documentados) for otra in claves):
+        return False
+    candidatas = _sin_documentar(claves, documentados) if clave in {_limpiar(c) for c in con_descripcion} else claves
+    return max((difflib.SequenceMatcher(None, clave, otra).ratio() for otra in candidatas), default=0) < 0.85
+
+
+def _documentados(llamadas) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """(nombres documentados, nombres con su propia descripción de objeto, sin @level2name)."""
+    return (tuple(ll.texto("level1name") for ll in llamadas),
+            tuple(ll.texto("level1name") for ll in llamadas if not ll.texto("level2name")))
+
+
+def _sin_documentar(claves: List[str], documentados: Tuple[str, ...]) -> List[str]:
+    """
+    Los objetos del script que el diccionario no documenta con su propio nombre. Un nombre que tiene su propia
+    descripción de objeto solo se atribuye a uno de ellos: si PA_X_Inicio ya está documentado como tal, PA_X_Fin (con
+    su descripción) es otro procedimiento que no vino en el script, no un error de PA_X_Inicio (usuaria, 7 dic., PRB03
+    sin el archivo de PA_..._AlmacenamientoS3_Fin). Un nombre mal escrito solo en una columna o parámetro sigue
+    siendo «nombre no coincide» de su objeto.
+    """
+    propios = {_limpiar(d) for d in documentados}
+    return [c for c in claves if c not in propios]
+
+
+def _sin_sufijo(clave: str, del_script: str, documentados: Tuple[str, ...]) -> bool:
+    """
+    Procedimiento documentado sin la última parte de su nombre: PA_EventoOutbox_Ins por PA_EventoOutbox_Ins_Proceso
+    (usuaria, 7 dic., PRB03 89PSA2026_DD_PA: salían 3 tarjetas —sin documentar, parámetros faltantes y fuera del
+    script— por un solo error). Solo si el del script no está documentado con su propio nombre: entonces el otro sí
+    sería un procedimiento distinto. Solo procedimientos (PA_): las tablas siguen igual.
+    """
+    return (del_script.startswith("PA_") and del_script.startswith(clave + "_")
+            and del_script not in {_limpiar(d) for d in documentados})
 
 
 def sin_otros_objetos(texto_diccionario: str, nombre: str) -> Optional[str]:
@@ -99,9 +134,11 @@ def objetos_sin_script(texto_diccionario: str, nombres: List[str]) -> List[Tuple
     """[(nombre, líneas)] de los objetos que el diccionario documenta pero que no están en el script."""
     claves = [_limpiar(n) for n in nombres]
     encontrados: Dict[str, Tuple[str, List[int]]] = {}
-    for ll in leer_propiedades_extendidas(texto_diccionario):
+    llamadas = leer_propiedades_extendidas(texto_diccionario)
+    documentados, con_descripcion = _documentados(llamadas)
+    for ll in llamadas:
         nombre = ll.texto("level1name")
-        if es_otro_objeto(nombre, claves):
+        if es_otro_objeto(nombre, claves, documentados, con_descripcion):
             encontrados.setdefault(_limpiar(nombre), (nombre, []))[1].append(ll.linea)
     return list(encontrados.values())
 
@@ -118,6 +155,7 @@ def repartir_diccionario(texto_diccionario: str, nombres: List[str]) -> List[Lis
     claves = [nombre for _, nombre in completos]
     llamadas = leer_propiedades_extendidas(texto_diccionario)
     rangos: List[List[Rango]] = [[] for _ in nombres]
+    documentados, con_descripcion = _documentados(llamadas)
     if not llamadas:
         rangos[0].append((0, len(texto_diccionario)))
         return rangos
@@ -128,14 +166,19 @@ def repartir_diccionario(texto_diccionario: str, nombres: List[str]) -> List[Lis
         if mismos:
             # Mismo nombre en dos esquemas (DUN.PA_X y COLOCACIONES.PA_X): va al de su @level0name.
             return next((i for i in mismos if completos[i][0] == _limpiar(esquema)), mismos[0])
-        if not clave or es_otro_objeto(nombre, claves):
+        if not clave or es_otro_objeto(nombre, claves, documentados, con_descripcion):
             return None
-        return max(range(len(claves)), key=lambda i: difflib.SequenceMatcher(None, clave, claves[i]).ratio())
+        sufijo = [i for i, otra in enumerate(claves) if _sin_sufijo(clave, otra, documentados)]
+        if sufijo:
+            return sufijo[0]
+        libres = _sin_documentar(claves, documentados) if clave in {_limpiar(c) for c in con_descripcion} else claves
+        return max((i for i in range(len(claves)) if claves[i] in libres),
+                   key=lambda i: difflib.SequenceMatcher(None, clave, claves[i]).ratio())
 
     duenos: List[Optional[int]] = [dueno_de(ll.texto("level1name"), ll.texto("level0name")) for ll in llamadas]
     anterior = next((d for d in duenos if d is not None), 0)
     for i, ll in enumerate(llamadas):
-        if duenos[i] is None and es_otro_objeto(ll.texto("level1name"), claves):
+        if duenos[i] is None and es_otro_objeto(ll.texto("level1name"), claves, documentados, con_descripcion):
             continue  # documenta un objeto que no está en el script: se avisa aparte (objetos_sin_script)
         dueno = duenos[i] if duenos[i] is not None else anterior
         anterior = dueno

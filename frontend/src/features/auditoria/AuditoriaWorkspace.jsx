@@ -61,6 +61,9 @@ export function AuditoriaWorkspace({ vista }) {
     campos,
     resultado,
     conteo,
+    avisoIndices,
+    setAvisoIndices,
+    separarIndicesDe,
     actualizarCampo,
     cambiarTipo,
     ajustarTipo,
@@ -91,6 +94,20 @@ export function AuditoriaWorkspace({ vista }) {
     if (!esSelectorVisible) return;
     const detectado = detectarTipoDiccionario(valor);
     if (detectado && detectado !== tipoRevision) ajustarTipo(detectado);
+  };
+  // Tablas: al pegar el script completo (tablas + índices), los CREATE INDEX pasan solos a la cajita Índices
+  // (usuaria, 7 dic.). Solo al pegar: mientras se escribe a mano no se mueve nada (se separa al revisar).
+  const recienPegado = useRef(false);
+  const alCambiarObjeto = (valor) => {
+    const pegado = recienPegado.current;
+    recienPegado.current = false;
+    const separados = pegado ? separarIndicesDe({ ...campos, sqlObject: valor }) : null;
+    if (!separados) {
+      alCambiarSql(valor);
+      return;
+    }
+    alCambiarSql(separados.sqlObject);
+    actualizarCampo('indicesScript', separados.indicesScript);
   };
   const nombresDelSql = extraerNombresObjetos(campos.sqlObject);
   // Procedimientos: pestañas Procedimiento · Función · Script de datos (usuaria, 29 nov.). Genesis elige sola al pegar;
@@ -379,8 +396,9 @@ export function AuditoriaWorkspace({ vista }) {
                 valor={campos.sqlObject}
                 onCambiar={(valor) => {
                   setMarca(null);
-                  alCambiarSql(valor);
+                  alCambiarObjeto(valor);
                 }}
+                onPegar={() => { recienPegado.current = true; }}
                 marcadas={marcadasEn('objeto')}
                 enfocar={enfocarEn('objeto')}
                 placeholder={objeto?.placeholder ?? 'CREATE PROCEDURE ...'}
@@ -452,6 +470,16 @@ export function AuditoriaWorkspace({ vista }) {
                   placeholder="CREATE SCHEMA ..."
                 />
               </TarjetaEditor>
+            )}
+
+            {tieneIndices && avisoIndices && (
+              <p className="nota-base nota-base--campo aviso-indices" role="status">
+                <IconoSeveridadMedia />
+                {avisoIndices}
+                <button type="button" className="link-btn" onClick={() => setAvisoIndices('')} title="Cerrar el aviso">
+                  <IconoCerrar />
+                </button>
+              </p>
             )}
 
             {tieneIndices && !mostrarIndices && (

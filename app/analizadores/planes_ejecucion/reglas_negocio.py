@@ -16,6 +16,7 @@ from app.analizadores.planes_ejecucion.reglas_reporte import (
     _lectura_residual,
     _nombre_operador,
     _tiempo_superado,
+    tabla_casos,
 )
 from app.analizadores.planes_ejecucion.diagrama import _kb
 from app.analizadores.planes_ejecucion.riesgos_genesis import riesgos_genesis
@@ -269,7 +270,17 @@ def _spill(sentencias: List[Dict]) -> List[Hallazgo]:
         mensaje = (f"Se identificaron {len(casos)} spills a TempDB: {detalle}. Corregir las "
                    f"alertas por spill dentro del procedimiento, ya que pueden ocasionar impactos en TempDB y afectar "
                    f"el rendimiento.")
-    return [_hallazgo("SPILL_TEMPDB_DETECTADO", Severidad.ALTO, mensaje, casos)]
+    hallazgo = _hallazgo("SPILL_TEMPDB_DETECTADO", Severidad.ALTO, mensaje, casos)
+    # Desde 4: Consulta | Operador | Tabla | Páginas en TempDB (usuaria, 8 dic.).
+    # La columna «Tabla» solo si algún operador la tiene (un Sort o un Hash Match no la tienen).
+    con_tabla = any(c["nodo"].get("objeto") for c in casos)
+    hallazgo.casosTabla = tabla_casos(
+        ["Consulta", "Operador"] + (["Tabla"] if con_tabla else []) + ["Páginas en TempDB"], [
+            [str(c["consulta"]), _nombre_operador(c["nodo"])]
+            + ([c["nodo"].get("objeto") or "—"] if con_tabla else [])
+            + [_cifra(c["datos"]["escritas"]) if c["datos"].get("escritas") is not None else "—"]
+            for c in casos])
+    return [hallazgo]
 
 
 # --- Sobreestimación de memoria ------------------------------------------------
@@ -343,12 +354,20 @@ def _memoria(sentencias: List[Dict]) -> List[Hallazgo]:
         return (f"Se identificaron {len(grupo)} sobreestimaciones en la reserva de memoria: {detalle}. "
                 f"Corregir las sobreestimaciones de memoria, {motivo}")
 
+    def tabla_de(grupo: List[Dict]) -> Optional[Dict]:
+        # Desde 4: Consulta | Reservada | Utilizada (usuaria, 8 dic.).
+        return tabla_casos(["Consulta", "Memoria reservada", "Memoria utilizada"], [
+            [str(c["consulta"]), c["datos"].get("concedida") or "—", c["datos"].get("usada") or "—"] for c in grupo])
+
     hallazgos = []
     if casos:
-        hallazgos.append(_hallazgo("MEMORIA_SOBREESTIMADA", Severidad.MEDIO, mensaje_de(casos), casos))
+        hallazgo = _hallazgo("MEMORIA_SOBREESTIMADA", Severidad.MEDIO, mensaje_de(casos), casos)
+        hallazgo.casosTabla = tabla_de(casos)
+        hallazgos.append(hallazgo)
     if sin_alerta:
         # Sin la alerta de SQL Server: lo identifica Genesis, con el mismo texto y en bajo.
         riesgo = _hallazgo("MEMORIA_SOBREESTIMADA_GENESIS", Severidad.BAJO, mensaje_de(sin_alerta), sin_alerta)
+        riesgo.casosTabla = tabla_de(sin_alerta)
         riesgo.complementario = True  # va en «Riesgos identificados por Genesis»
         hallazgos.append(riesgo)
     return hallazgos

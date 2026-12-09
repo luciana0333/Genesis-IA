@@ -30,6 +30,9 @@ _PALABRA = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+")
 # Identificadores dentro del texto: nEstadoId, cCodPersona / SolicitudArchivos.
 _IDENTIFICADOR_CAMEL = re.compile(r"^[a-z]{1,4}(?:[A-Z][a-z0-9]+)+[A-Z]?[a-z0-9]*$")
 _IDENTIFICADOR_PASCAL = re.compile(r"^(?:[A-Z][a-z0-9]+){2,}$")
+# Sigla pegada a un nombre en PascalCase: NETOrigenes, NETOrigenesDetalles (tablas de la Caja; usuaria, 7 dic.,
+# 89PSA2026_DD_PA: «Referencia: Tabla NETOrigenes»).
+_IDENTIFICADOR_CON_SIGLA = re.compile(r"^[A-Z]{2,5}(?:[A-Z][a-z0-9]+)+$")
 # Fragmentos sin espacios; si contienen _ . @ # $ son identificadores técnicos
 # (sys.sp_addextendedproperty, @level2name, TB_Estado) y no se revisan.
 _FRAGMENTO = re.compile(r"[\w@#$.]+")
@@ -211,7 +214,8 @@ def _parece_identificador(palabra: str) -> bool:
     cCodPersona) o PascalCase compuesto (SolicitudArchivos). Una palabra con
     mayúsculas sueltas al final ('clienteYY') no lo es y se revisa.
     """
-    return bool(_IDENTIFICADOR_CAMEL.match(palabra) or _IDENTIFICADOR_PASCAL.match(palabra))
+    return bool(_IDENTIFICADOR_CAMEL.match(palabra) or _IDENTIFICADOR_PASCAL.match(palabra)
+                or _IDENTIFICADOR_CON_SIGLA.match(palabra))
 
 
 # Formato de fecha u hora escrito en la descripción: YYYY, YYYYMMDD, yyyy, HH24MISS (usuaria, 7 dic.,
@@ -431,6 +435,20 @@ def _es_plural_valido(palabra: str) -> bool:
                for final in ("s", "es"))
 
 
+def _plural_regular(palabra: str) -> bool:
+    """
+    Plural bien formado de una palabra válida: -s tras vocal (elegible → elegibles), -es tras consonante
+    (canal → canales). El diccionario no trae todos los plurales (usuaria, 7 dic., 89PSA2026_DD_PA: «eventos
+    elegibles» sugería «elegible»). Más estricto que _es_plural_valido: «cuentaes» no pasa.
+    """
+    n = normalizar(palabra)
+    if len(n) < 5:
+        return False
+    if n.endswith("es") and n[-3] not in "aeiou" and es_palabra_valida(n[:-2]):
+        return True
+    return n.endswith("s") and n[-2] in "aeiou" and es_palabra_valida(n[:-1])
+
+
 def _es_valida_sin_enie(palabra: str) -> bool:
     """
     Pequena, Anio, Contrasena: una palabra válida escrita con «n» en lugar de «ñ». En un nombre de objeto la ñ es un
@@ -588,7 +606,7 @@ def palabras_mal_escritas(
         # no salgan caracteres raros. «codigo», «numero» o «solicito» (por «solicitó») son válidas; solo se
         # marcan las palabras mal escritas. es_palabra_valida compara sin tildes.
         if not es_palabra_valida(palabra):
-            if _armada_con_nombres_del_script(palabra):
+            if _armada_con_nombres_del_script(palabra) or _plural_regular(palabra):
                 continue
             opciones = sugerencias(palabra)
             if not opciones and _parece_nombre_en_mayusculas(palabra):

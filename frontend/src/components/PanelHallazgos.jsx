@@ -10,6 +10,8 @@ import {
 import { TablaNumeroConTexto, esTablaNumeroConTexto } from './TablaNumeroConTexto';
 import { TablaDatoCortado, esTablaDatoCortado } from './TablaDatoCortado';
 import { TablaInsertSinColumnas, esTablaInsertSinColumnas } from './TablaInsertSinColumnas';
+import { TablaInUnValor, esTablaInUnValor } from './TablaInUnValor';
+import { TablaCasosPlan, esTablaCasosPlan } from './TablaCasosPlan';
 
 // Observaciones que se muestran en cajitas (solo los nombres), desde cuántos casos: NOLOCK desde 3 (opción A, 8 nov.);
 // «Validar tabla temporal sin crear» con más de 3 (opción A, 21 nov.).
@@ -179,7 +181,11 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
   const tablaDatoCortado = esTablaDatoCortado(hallazgo);
   // «INSERT sin columnas» de un script con varios INSERT: Tabla | Envía (usuaria, 7 dic.).
   const tablaInsert = esTablaInsertSinColumnas(hallazgo);
-  const enTabla = tablaTipos || tablaCollate || tablaNumero || tablaDatoCortado || tablaInsert;
+  // «IN con un solo valor» con varios casos: Columna | Cambiar | Valores (usuaria, 8 dic.).
+  const tablaIn = esTablaInUnValor(hallazgo);
+  // Plan con 4 casos o más (spill, memoria, lectura residual): la tabla que arma el backend (usuaria, 8 dic.).
+  const tablaPlan = esTablaCasosPlan(hallazgo);
+  const enTabla = tablaTipos || tablaCollate || tablaNumero || tablaDatoCortado || tablaInsert || tablaIn || tablaPlan;
   // Si el texto no presenta la lista («…las siguientes…:»), sobre la tabla va su primera oración: el detalle ya está
   // en la tabla (ALTER, «Validar documentación existente»; texto de la usuaria, 20 nov.).
   // COLLATE en tabla con 1 o 2 tablas (el mensaje nombra cada columna): su propia frase (usuaria, 7 dic.).
@@ -209,7 +215,11 @@ function FilaHallazgo({ hallazgo, mostrarLinea, acciones, vinetaActiva = null })
           <p className="finding-message">{intro || introTabla}</p>
         )}
         {enTabla ? (
-          tablaInsert
+          tablaPlan
+            ? <TablaCasosPlan casosTabla={hallazgo.casosTabla} />
+            : tablaIn
+            ? <TablaInUnValor grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
+            : tablaInsert
             ? <TablaInsertSinColumnas grupos={hallazgo.grupos} filaActiva={vinetaActiva} />
             : tablaDatoCortado
             ? <TablaDatoCortado grupos={hallazgo.grupos} filaActiva={vinetaActiva} />

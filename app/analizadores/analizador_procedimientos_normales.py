@@ -452,6 +452,34 @@ def _mensaje_nolock_por_evaluar(tablas: List[str]) -> str:
             f"los datos consultados.")
 
 
+def _ctes_de_modificacion(limpio: str) -> List[Tuple[int, int]]:
+    """
+    (inicio, fin) de las CTE que alimentan un UPDATE, DELETE o MERGE («WITH candidatos AS (SELECT … FROM T) UPDATE
+    o … JOIN candidatos»): sus tablas deciden qué filas se modifican, igual que el FROM del UPDATE (usuaria, 7 dic.,
+    PRB03 PA_EventoOutbox_Sel_Claim: con NOLOCK dos procesos podían tomar el mismo evento).
+    """
+    resultado = []
+    cabecera = re.compile(r"\s*(\[[^\]]+\]|[A-Za-z_][\w$#]*)\s*(?:\([^()]*\)\s*)?AS\s*\(", re.IGNORECASE)
+    for inicio in re.finditer(r"(?<![\w@#$])WITH(?=\s)", limpio, re.IGNORECASE):
+        posicion = inicio.end()
+        while True:
+            definicion = cabecera.match(limpio, posicion)
+            if not definicion:
+                break
+            profundidad, indice = 1, definicion.end()
+            while indice < len(limpio) and profundidad:
+                profundidad += {"(": 1, ")": -1}.get(limpio[indice], 0)
+                indice += 1
+            posicion = indice
+            coma = re.match(r"\s*,", limpio[posicion:])
+            if not coma:
+                break
+            posicion += coma.end()
+        if posicion > inicio.end() and re.match(r"\s*(?:UPDATE|DELETE|MERGE)\b", limpio[posicion:], re.IGNORECASE):
+            resultado.append((inicio.start(), posicion))
+    return resultado
+
+
 def _nombres_de_cte(limpio: str) -> Set[str]:
     """Nombres de las CTE (WITH C AS (...), D (a, b) AS (...)): en un FROM no son tablas físicas."""
     return {
@@ -499,6 +527,11 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str, es_script: bool = Fa
     # «UPDATE B … FROM dbo.CaptaCPFProgresivo A JOIN dbo.CaptaPlan B»). Si modifica una temporal, es una lectura.
     escrituras_fisicas = [(inicio, fin) for inicio, fin, objetivo in modificaciones
                           if not _objetivo_real(limpio[inicio:fin], objetivo).startswith(("#", "@"))]
+    # La CTE que alimenta el UPDATE/DELETE cuenta como parte de él, si modifica una tabla física.
+    inicios_fisicos = {inicio for inicio, _ in escrituras_fisicas}
+    escrituras_fisicas += [(inicio, fin) for inicio, fin in _ctes_de_modificacion(limpio)
+                           if fin + len(limpio[fin:]) - len(limpio[fin:].lstrip()) in inicios_fisicos
+                           or re.match(r"\s*MERGE\b", limpio[fin:], re.IGNORECASE)]
     ctes = _nombres_de_cte(limpio)
     # Solo scripts de datos: tablas físicas en las que el script INSERTA (posición del INSERT, nombre simple). Leerlas
     # DESPUÉS del INSERT (el MAX del Id recién grabado, el IF NOT EXISTS de la siguiente constante) con NOLOCK traería
@@ -1866,12 +1899,50 @@ def _validar_in_un_valor(texto: str, limpio: str, con_textos: str) -> List[Halla
                        f"único valor en {lista}. Se recomienda reemplazar IN por = y NOT IN por <>, ya que se está "
                        f"comparando un solo valor. Estos operadores son más apropiados para comparar múltiples "
                        f"valores (ej.: {' y '.join(ejemplos[:2])}).")
+    # Varios casos van en tabla (usuaria, 8 dic.: «mira que dijimos y sigue saliendo», PRB04 con 29 casos en un
+    # párrafo): una fila por columna y operador, con sus valores y líneas. Sin número en el texto: la etiqueta de la
+    # tarjeta cuenta las filas (antes decía «29 casos» y la etiqueta «25 casos»).
+    filas = _filas_in_un_valor(texto, casos, reemplazo)
+    if len(distintos) > 1 and len(filas) > 1:
+        if len(operadores) == 1:
+            op = operadores[0]
+            mensaje = (f"Se identificó el uso del operador {op} para comparar un único valor en las siguientes "
+                       f"columnas. Se recomienda reemplazar {op} por {reemplazo[op]}, ya que se está comparando un "
+                       f"solo valor. El operador {op} es más apropiado para comparar múltiples valores (ej.: "
+                       f"{ejemplos[0]}).")
+        else:
+            mensaje = (f"Se identificó el uso de los operadores IN y NOT IN para comparar un único valor en las "
+                       f"siguientes columnas. Se recomienda reemplazar IN por = y NOT IN por <>, ya que se está "
+                       f"comparando un solo valor. Estos operadores son más apropiados para comparar múltiples "
+                       f"valores (ej.: {' y '.join(ejemplos[:2])}).")
     hallazgo = _hallazgo(texto, casos[0][0], "IN_CON_UN_SOLO_VALOR", mensaje)
-    lineas = sorted({_linea(texto, posicion) for posicion, _, _, _ in casos})
-    if len(lineas) > 1:
-        hallazgo.lineas = lineas  # arriba en la tarjeta; se recorren con «Ver en el código»
+    if len(distintos) > 1 and len(filas) > 1:
+        hallazgo.grupos = filas  # tabla Columna | Cambiar | Valores
+        hallazgo.lineas = [n for fila in filas for n in fila["lineas"]]
+    else:
+        lineas = sorted({_linea(texto, posicion) for posicion, _, _, _ in casos})
+        if len(lineas) > 1:
+            hallazgo.lineas = lineas  # arriba en la tarjeta; se recorren con «Ver en el código»
     hallazgos.append(hallazgo)
     return hallazgos
+
+
+def _filas_in_un_valor(texto: str, casos, reemplazo) -> List[Dict]:
+    """Una fila por columna y operador (en el orden en que aparecen), con sus valores y líneas, para la tabla."""
+    filas: Dict[Tuple[str, str], Dict] = {}
+    for posicion, op, columna, valor in sorted(casos):
+        fila = filas.setdefault((columna.lower(), op), {
+            "nombre": columna, "tipo": "Columna", "operador": op, "cambiarPor": reemplazo[op],
+            "valores": [], "lineas": []})
+        if valor not in fila["valores"]:
+            fila["valores"].append(valor)
+        fila["lineas"].append(_linea(texto, posicion))
+    # El recorrido de «Ver en el código» necesita nombres únicos: la misma columna con IN y con NOT IN se distingue.
+    columnas = [fila["nombre"].lower() for fila in filas.values()]
+    for fila in filas.values():
+        if columnas.count(fila["nombre"].lower()) > 1:
+            fila["nombre"] = f"{fila['nombre']} {fila['operador']}"
+    return list(filas.values())
 
 
 def _validar_left_como_like(texto: str, limpio: str) -> List[Hallazgo]:

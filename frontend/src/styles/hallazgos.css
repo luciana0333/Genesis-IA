@@ -1734,3 +1734,17 @@
 /* «Comparación de columna numérica con texto» en tabla (usuaria, 7 dic.): los valores comparados, uno al lado del otro. */
 .tabla-numero-texto-valores { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tabla-numero-texto-valores .finding-token { margin: 0; }
+
+/* Observaciones del plan con 4 casos o más (spill, memoria, lectura residual; usuaria, 8 dic.): cinco columnas que
+   deben caber en la tarjeta. Menos relleno, nombres largos de índice que parten línea y cifras a la derecha. */
+.tabla-casos-plan > thead > tr > th,
+.tabla-casos-plan > tbody > tr > td { padding-left: 14px; padding-right: 14px; }
+.tabla-casos-plan > thead > tr > th:first-child { width: auto; }
+.tabla-casos-plan > tbody > tr > td { overflow-wrap: anywhere; }
+.tabla-casos-plan .tabla-cifra { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tabla-casos-plan .tabla-tipos-columna { white-space: nowrap; }
+.tabla-casos-plan-indice {
+  display: block; margin-top: 2px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+.tabla-casos-plan-linea { display: block; }

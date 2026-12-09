@@ -16,6 +16,16 @@ from app.modelos.hallazgo import Hallazgo, OrigenAnalisis, Severidad
 # niveles de paréntesis (CONVERT_IMPLICIT(int,substring([T].[c],(1),(14)),0)) y aun así es la misma alerta.
 _CONVERSION_IMPLICITA = re.compile(r"\bCONVERT_IMPLICIT\s*\(", re.IGNORECASE)
 
+# Desde 4 casos, la observación del plan se muestra en tabla (usuaria, 8 dic., PRB04: «cuando son más de 3 deberían
+# aplicar en tabla»). El mensaje sigue completo (se copia tal cual); la tabla solo ordena lo mismo para leerlo.
+TABLA_DESDE = 4
+
+
+def tabla_casos(columnas: List[str], filas: List[List[str]]) -> Optional[Dict]:
+    """{columnas, filas} para la tabla de la tarjeta, o None con menos de TABLA_DESDE casos."""
+    return {"columnas": columnas, "filas": filas} if len(filas) >= TABLA_DESDE else None
+
+
 # Qué provoca cada tipo de «Convert Issue» de SQL Server.
 _EFECTO = {
     "SeekPlan": "impide buscar en el índice (SeekPlan)",
@@ -298,6 +308,20 @@ def _lectura_residual(sentencias: List[Dict], excluir: frozenset = frozenset()) 
         for grupo in lista
         for c in [mas_grave(grupo)] + sorted((c for c in grupo if c is not mas_grave(grupo)), key=lambda c: c["consulta"])
     ]
+    # Desde 4: Tabla | Operador | Consultas | Filas leídas | Filas devueltas (una fila por tabla e índice).
+    filas = []
+    for grupo in lista:
+        nodo = grupo[0]["nodo"]
+        ordenados = sorted(grupo, key=lambda c: c["consulta"])
+        operador = _nombre_operador(nodo) + (f" ({nodo['indice'].strip('[]')})" if nodo.get("indice") else "")
+        leidas = sorted({c["leidas"] for c in ordenados})
+        filas.append([
+            nodo.get("objeto") or "—", operador, " / ".join(str(c["consulta"]) for c in ordenados),
+            # Varias consultas: « / » entre cifras («0 / 0 / 24,454»); con «, » se confundían con los miles.
+            _cifra(leidas[0]) if len(leidas) == 1 else " / ".join(_cifra(c["leidas"]) for c in ordenados),
+            " / ".join(_cifra(c["devueltas"]) for c in ordenados),
+        ])
+    hallazgo.casosTabla = tabla_casos(["Tabla", "Operador", "Consultas", "Filas leídas", "Filas devueltas"], filas)
     return [hallazgo]
 
 

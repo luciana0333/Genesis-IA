@@ -1250,3 +1250,15 @@ select.campo-icono-tipo {
 [data-theme='dark'] .pestanas-objeto-grupo {
   background: var(--bg-subtle);
 }
+
+/* «Se movieron N índices a la cajita Índices» (Tablas, al pegar el script completo; usuaria, 7 dic.). */
+.aviso-indices {
+  margin-top: -8px;
+  color: var(--text-main, inherit);
+  font-weight: 600;
+}
+
+.aviso-indices .link-btn {
+  padding: 0;
+  margin-left: 2px;
+}

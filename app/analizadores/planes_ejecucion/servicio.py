@@ -74,6 +74,8 @@ def analizar_plan_completo(
             "complementario": getattr(hallazgo, "complementario", False),
             # Table Scan: una fila por tabla (tamaño, recomendación y su imagen) para la ficha de la usuaria.
             "tablas": getattr(hallazgo, "tablas", None),
+            # Desde 4 casos: la tarjeta los muestra en tabla (spill, memoria, lectura residual; usuaria, 8 dic.).
+            "casosTabla": getattr(hallazgo, "casosTabla", None),
         })
 
     operadores_serializados = [

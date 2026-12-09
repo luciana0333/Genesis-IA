@@ -24,8 +24,12 @@ from app.analizadores.encabezado import comentarios_del_encabezado
 
 _TEMPORAL = r"\[#(?!#)[^\]]+\]|#(?!#)[A-Za-z_][\w$#]*"  # #T o [#T] (las globales ##T no se revisan)
 
-# Dónde se crea: CREATE TABLE #T o SELECT ... INTO #T (el INTO de un INSERT no crea, usa).
-_CREA = re.compile(rf"\bCREATE\s+TABLE\s+({_TEMPORAL})|(?<!INSERT)(?<!INSERT\s)\bINTO\s+({_TEMPORAL})", re.IGNORECASE)
+# Dónde se crea: CREATE TABLE #T o SELECT ... INTO #T (el INTO de un INSERT no crea, usa). Con esquema delante
+# (CREATE TABLE [dbo].[#Lavado]) también: SQL Server lo ignora y crea #Lavado (usuaria, 8 dic., PRB04).
+_ESQUEMA = r"(?:(?:\[[^\]]+\]|[A-Za-z_]\w*)\s*\.\s*)?"
+_CREA = re.compile(
+    rf"\bCREATE\s+TABLE\s+{_ESQUEMA}({_TEMPORAL})|(?<!INSERT)(?<!INSERT\s)\bINTO\s+{_ESQUEMA}({_TEMPORAL})",
+    re.IGNORECASE)
 _INSERT_INTO = re.compile(rf"\bINSERT\s+(?:INTO\s+)?({_TEMPORAL})", re.IGNORECASE)
 
 # Dónde se usa: leer, insertar, actualizar, borrar, vaciar o indexar (DROP no cuenta: borrarla no es usarla).

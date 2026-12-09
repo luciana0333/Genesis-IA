@@ -212,7 +212,10 @@ public class GenesisBuscaIdentidad : TSqlFragmentVisitor
 
     private static string Nombre(SchemaObjectName nombre)
     {
-        return nombre == null ? "" : string.Join(".", nombre.Identifiers.Select(i => i.Value));
+        if (nombre == null) return "";
+        // [dbo].[#Lavado] es #Lavado: SQL Server ignora el esquema de una temporal (usuaria, 8 dic., PRB04).
+        if (nombre.BaseIdentifier != null && nombre.BaseIdentifier.Value.StartsWith("#")) return nombre.BaseIdentifier.Value;
+        return string.Join(".", nombre.Identifiers.Select(i => i.Value));
     }
 
     private void Registrar(string tabla, bool conIdentity)
@@ -265,7 +268,10 @@ public class GenesisBuscaColumnasUnicas : TSqlFragmentVisitor
 
     private static string Nombre(SchemaObjectName nombre)
     {
-        return nombre == null ? "" : string.Join(".", nombre.Identifiers.Select(i => i.Value));
+        if (nombre == null) return "";
+        // [dbo].[#Lavado] es #Lavado: SQL Server ignora el esquema de una temporal (usuaria, 8 dic., PRB04).
+        if (nombre.BaseIdentifier != null && nombre.BaseIdentifier.Value.StartsWith("#")) return nombre.BaseIdentifier.Value;
+        return string.Join(".", nombre.Identifiers.Select(i => i.Value));
     }
 
     private static bool EsTemporal(string tabla) { return tabla.StartsWith("#") || tabla.StartsWith("@"); }
@@ -461,6 +467,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private List<Tuple<string, int>> etiquetasGoto;       // etiqueta, línea del GOTO
     private HashSet<string> etiquetas;
     private List<Tuple<string, int, string>> sentencias;  // texto normalizado, línea, tipo (bloques repetidos)
+    private HashSet<int> sentenciasEnCatch = new HashSet<int>();  // líneas de esas sentencias que están en un CATCH
     private List<Tuple<int, string>> concatenaciones;     // SQL dinámico armado con un parámetro de texto
     private bool ejecutaDinamico;
     private bool xactAbort;
@@ -507,6 +514,8 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private static string Nombre(SchemaObjectName nombre)
     {
         if (nombre == null) return "";
+        // [dbo].[#Lavado] es #Lavado: SQL Server ignora el esquema de una temporal (usuaria, 8 dic., PRB04).
+        if (nombre.BaseIdentifier != null && nombre.BaseIdentifier.Value.StartsWith("#")) return nombre.BaseIdentifier.Value;
         return string.Join(".", nombre.Identifiers.Select(i => i.Value));
     }
 
@@ -845,6 +854,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         etiquetasGoto = new List<Tuple<string, int>>();
         etiquetas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         sentencias = new List<Tuple<string, int, string>>();
+        sentenciasEnCatch = new HashSet<int>();
         concatenaciones = new List<Tuple<int, string>>();
         ejecutaDinamico = xactAbort = anidamientoAvisado = false;
 
@@ -882,9 +892,17 @@ public class GenesisVisitante : TSqlFragmentVisitor
         }
         foreach (var salto in etiquetasGoto.Where(g => !etiquetas.Contains(g.Item1)))
             Agregar("GOTO_SIN_ETIQUETA", salto.Item2, "etiqueta", salto.Item1);
-        foreach (var grupo in sentencias.GroupBy(s => s.Item1).Where(g => g.Count() > 1))
+        // La misma instrucción en el TRY y en el CATCH es a propósito: el CATCH vuelve a leer o reintenta tras el error
+        // (usuaria, 7 dic., PRB03 PA_Documento_Ins_Solicitud: relee la idempotencia tras el error 2601/2627).
+        foreach (var todas in sentencias.GroupBy(s => s.Item1))
+        {
+            // Si alguna está fuera del CATCH, solo cuentan esas; si todas están en CATCH, cuentan todas.
+            var grupo = todas.Where(s => !sentenciasEnCatch.Contains(s.Item2)).ToList();
+            if (grupo.Count == 0) grupo = todas.ToList();
+            if (grupo.Count < 2) continue;
             Agregar("BLOQUE_REPETIDO", grupo.Skip(1).First().Item2, "lineas", grupo.Select(s => s.Item2).ToArray(),
                     "instruccion", grupo.First().Item3);
+        }
         if (ejecutaDinamico)
             foreach (var concatenacion in concatenaciones)
                 Agregar("SQL_DINAMICO_CONCATENA_PARAMETRO", concatenacion.Item1, "variable", concatenacion.Item2);
@@ -1782,7 +1800,9 @@ public class GenesisVisitante : TSqlFragmentVisitor
     // Bloques repetidos: la misma instrucción (de cierto tamaño) escrita dos o más veces en el bloque.
     private void GuardarSentencia(TSqlStatement sentencia, string tipo)
     {
-        if (CantidadDeFichas(sentencia) >= 40) sentencias.Add(Tuple.Create(Normalizado(sentencia), sentencia.StartLine, tipo));
+        if (CantidadDeFichas(sentencia) < 40) return;
+        sentencias.Add(Tuple.Create(Normalizado(sentencia), sentencia.StartLine, tipo));
+        if (profundidadCatch > 0) sentenciasEnCatch.Add(sentencia.StartLine);
     }
 
     // --- 7. Alias repetido en el mismo FROM (1011) o la misma tabla sin alias dos veces (1013) ----------
@@ -2502,7 +2522,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void ExplicitVisit(TryCatchStatement intento)
     {
         if (profundidadFuncion > 0) EfectoEnFuncion("BEGIN TRY … BEGIN CATCH", intento.StartLine);
-        bool protegido = intentosConTransaccion.Contains(intento.StartOffset);
+        bool protegido = intentosConTransaccion.Contains(intento.StartOffset) || TransaccionCubreElTry(intento);
         profundidadTry++;
         intento.TryStatements.Accept(this);
         profundidadTry--;
@@ -2511,6 +2531,16 @@ public class GenesisVisitante : TSqlFragmentVisitor
         intento.CatchStatements.Accept(this);
         if (protegido) profundidadCatchProtegido--;
         profundidadCatch--;
+    }
+
+    // BEGIN TRAN es lo primero del TRY y COMMIT lo último: cualquier error en medio llega al CATCH con la transacción
+    // abierta, así que su ROLLBACK no puede fallar (usuaria, 8 dic., PRB04 PA_MovLav_PreCierreEjecutaNew).
+    private static bool TransaccionCubreElTry(TryCatchStatement intento)
+    {
+        var sentencias = intento.TryStatements != null ? intento.TryStatements.Statements : null;
+        return sentencias != null && sentencias.Count >= 2
+            && sentencias[0] is BeginTransactionStatement
+            && sentencias[sentencias.Count - 1] is CommitTransactionStatement;
     }
 
     public override void Visit(PredicateSetStatement opcion)
@@ -2663,7 +2693,10 @@ public class GenesisVisitante : TSqlFragmentVisitor
             // @@ROWCOUNT / @@ERROR justo después de un SET, DECLARE o PRINT: ya no son los del INSERT/UPDATE.
             TSqlFragment dondeSeLee = sentencia is IfStatement ? (TSqlFragment)((IfStatement)sentencia).Predicate
                 : sentencia is WhileStatement ? (TSqlFragment)((WhileStatement)sentencia).Predicate
-                : sentencia is BeginEndBlockStatement ? null : sentencia;
+                : sentencia is BeginEndBlockStatement ? null
+                // BEGIN TRY … END CATCH: sus instrucciones se revisan en su propia lista; mirarlo entero confundía el
+                // «SET @n = @@ROWCOUNT» que está justo después del UPDATE (usuaria, 7 dic., PRB03 AlmacenamientoS3_Fin).
+                : sentencia is TryCatchStatement ? null : sentencia;
             if (dondeSeLee != null && Contiene(dondeSeLee, "@@ROWCOUNT", "@@ERROR")
                 && (anterior is SetVariableStatement || anterior is DeclareVariableStatement || anterior is PrintStatement))
                 Agregar("ROWCOUNT_DESPUES_DE_OTRA", sentencia.StartLine, "variable",
