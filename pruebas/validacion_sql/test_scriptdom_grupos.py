@@ -143,7 +143,8 @@ CASOS = [
     ('OR ok catch-all', 'SELECT a FROM dbo.T WHERE @p IS NULL OR cA = @p', None),
     ('UNION', 'SELECT 1 UNION SELECT 2', 'UNION_SIN_ALL'),
     ('UNION ok ALL', 'SELECT 1 UNION ALL SELECT 2', None),
-    ('DISTINCT JOIN', 'SELECT DISTINCT a.n FROM dbo.A a JOIN dbo.B b ON b.n = a.n', 'DISTINCT_CON_JOIN'),
+    # Con una columna de b: si el JOIN solo filtra por lo devuelto (a.n), el DISTINCT es necesario (PRB06, 9 dic.).
+    ('DISTINCT JOIN', 'SELECT DISTINCT a.n, b.c FROM dbo.A a JOIN dbo.B b ON b.n = a.n', 'DISTINCT_CON_JOIN'),
     ('DISTINCT ok', 'SELECT DISTINCT a.n FROM dbo.A a', None),
     ('ORDER en INSERT', 'INSERT INTO #T (a) SELECT a FROM dbo.T ORDER BY a', 'ORDER_BY_EN_INSERT'),
     ('inyección', "CREATE PROCEDURE dbo.PA_X @pcCod VARCHAR(20) AS\nDECLARE @s NVARCHAR(500) = 'SELECT * FROM dbo.T WHERE c = ''' + @pcCod + ''''\nEXEC (@s)", 'SQL_DINAMICO_CONCATENA_PARAMETRO'),

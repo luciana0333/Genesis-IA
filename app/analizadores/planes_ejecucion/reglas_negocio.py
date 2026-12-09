@@ -85,10 +85,11 @@ _ACCION_MIXTA = (
 
 
 # Lectura completa de tabla (usuaria, 25 nov.): el Scan devuelve casi todo lo que lee (90 % o más), pero el
-# Filter que viene después deja una cantidad mínima (10 % o menos de lo leído). Caso real
+# Filter que viene después deja una cantidad mínima (15 % o menos de lo leído; era 10 %, subido el 9 dic. por PRB06:
+# Captaciones de pa_RiesgosAnexo15A deja 10.14 %). Caso real
 # PA_CuentasOrden_Ajuste_EstadisticoCapitalMensual: Producto, 4,658,459 leídas → 4,612,906 → Filter (bitmap) → 6,875.
 CASI_TODO = 0.9
-CANTIDAD_MINIMA = 0.1
+CANTIDAD_MINIMA = 0.15
 # Operadores que pasan las filas sin filtrarlas: se sube por ellos hasta encontrar el Filter.
 _SIN_FILTRO = {"parallelism", "compute scalar"}
 

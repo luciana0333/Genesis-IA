@@ -72,6 +72,7 @@ export const NOMBRES_REGLAS = {
   CONVERSION_PREVISIBLE_VALIDAR: 'Validar tipo de columna comparada',
   OR_ENTRE_COLUMNAS: 'OR entre columnas distintas',
   UNION_SIN_ALL: 'UNION sin ALL',
+  UNION_EN_SUMA: 'UNION sin ALL antes de sumar',
   DISTINCT_CON_JOIN: 'DISTINCT con JOIN',
   ORDER_BY_EN_INSERT: 'ORDER BY en un INSERT',
   SQL_DINAMICO_CONCATENA_PARAMETRO: 'SQL dinámico con riesgo de inyección',

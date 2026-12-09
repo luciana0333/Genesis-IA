@@ -218,6 +218,10 @@ def _conversion_implicita(sentencias: List[Dict]) -> List[Hallazgo]:
 
 # Lectura residual: filas leídas (ActualRowsRead) a partir de las cuales se marca.
 LECTURA_RESIDUAL_MINIMA = 1_000_000
+# Y solo si el Scan devuelve el 65 % o menos de lo que lee (usuaria, 9 dic., PRB06): un Scan que devuelve casi todo
+# no está descartando filas (Captaciones: lee 1,372,819 y devuelve 1,372,181). En los 27 planes reales los casos
+# están en 0-22 % o en 82-100 %. Negocio y Reportes.
+LECTURA_RESIDUAL_PORCENTAJE = 0.65
 
 
 def _cifra(valor: float) -> str:
@@ -225,7 +229,7 @@ def _cifra(valor: float) -> str:
 
 
 def _lectura_residual(sentencias: List[Dict], excluir: frozenset = frozenset()) -> List[Hallazgo]:
-    """Scans que leen más de un millón de filas y devuelven menos de las que leen.
+    """Scans que leen más de un millón de filas y devuelven el 65 % o menos de lo que leen.
 
     Un Scan (Table Scan, Clustered Index Scan, Index Scan) recorre la tabla completa
     o casi completa y descarta con el filtro las filas que no sirven: «lectura residual».
@@ -239,7 +243,8 @@ def _lectura_residual(sentencias: List[Dict], excluir: frozenset = frozenset()) 
             if "scan" not in nodo["fisica"].lower() or (sentencia["numero"], nodo["id"]) in excluir:
                 continue
             leidas, devueltas = nodo.get("filasLeidas"), nodo.get("filasReales")
-            if leidas is None or devueltas is None or leidas <= LECTURA_RESIDUAL_MINIMA or devueltas >= leidas:
+            if (leidas is None or devueltas is None or leidas <= LECTURA_RESIDUAL_MINIMA
+                    or devueltas > leidas * LECTURA_RESIDUAL_PORCENTAJE):
                 continue
             casos.append({"consulta": sentencia["numero"], "nodo": nodo, "leidas": leidas, "devueltas": devueltas})
     if not casos:

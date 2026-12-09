@@ -24,6 +24,7 @@ from app.analizadores.planes_ejecucion.servicio import analizar_plan_completo
 from app.analizadores import ortografia
 from app.analizadores.siglas import aprobar_sigla, significado as significado_sigla
 from app.analizadores.planes_ejecucion.lote import MAXIMO_POR_ARCHIVO, MAXIMO_POR_ARCHIVO_MB, analizar_lote
+from app.analizadores.saltos_linea import normalizar_saltos
 from app.analizadores.scriptdom import LECTOR_SCRIPTDOM, validar_estructura
 from app.analizadores.validador_en_modulos import validar_para_modulo
 from app.bitbucket.cliente import ClienteBitbucket, ErrorBitbucket
@@ -146,11 +147,12 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         tipo = (payload.get('tipoRevision') or 'tabla').strip()
         # Sin .strip(): quitar las líneas en blanco del inicio correría los
         # números de línea de los hallazgos respecto a lo que ve el usuario.
-        sql_text = payload.get('sqlObject') or ''
-        dict_text = payload.get('dictScript') or ''
-        indices_text = payload.get('indicesScript') or ''
+        # Saltos solo con «\r» → «\n» (usuaria, 9 dic., PRB07): sin «\n», un «--» comentaba el resto del archivo.
+        sql_text = normalizar_saltos(payload.get('sqlObject') or '')
+        dict_text = normalizar_saltos(payload.get('dictScript') or '')
+        indices_text = normalizar_saltos(payload.get('indicesScript') or '')
         # Cajita «Esquema» de Tablas (usuaria, 29 nov.): el esquema casi siempre llega aparte, en su propia carpeta.
-        esquema_text = payload.get('esquemaScript') or ''
+        esquema_text = normalizar_saltos(payload.get('esquemaScript') or '')
         es_dbcmaica = bool(payload.get('esDbcmaica', False))
         es_del_motor = bool(payload.get('esDelMotor', False))
         modo_revision = (payload.get('modoRevision') or 'diccionario').strip()
@@ -257,7 +259,7 @@ class GenesisHandler(SimpleHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self._send_json({'error': 'JSON inválido'}, status=400)
             return
-        sql_text = datos.get('sql') or ''
+        sql_text = normalizar_saltos(datos.get('sql') or '')
         if not sql_text.strip():
             self._send_json({'error': 'Debes pegar el código SQL.'}, status=400)
             return

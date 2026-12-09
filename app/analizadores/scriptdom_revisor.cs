@@ -393,6 +393,19 @@ public class GenesisBuscaColumna : TSqlFragmentVisitor
 }
 
 // Busca un agregado (SUM, COUNT...) sin entrar en subconsultas: en ellas el agregado es válido.
+// SUM(...) en el SELECT de la consulta (sin entrar a subconsultas ni tablas derivadas).
+public class GenesisBuscaSuma : TSqlFragmentVisitor
+{
+    public bool Encontrado;
+    public override void ExplicitVisit(ScalarSubquery nodo) { }
+    public override void ExplicitVisit(QueryDerivedTable nodo) { }
+    public override void Visit(FunctionCall funcion)
+    {
+        if (funcion.CallTarget == null && string.Equals(funcion.FunctionName.Value, "SUM", StringComparison.OrdinalIgnoreCase))
+            Encontrado = true;
+    }
+}
+
 public class GenesisBuscaAgregado : TSqlFragmentVisitor
 {
     public int Linea;
@@ -774,6 +787,18 @@ public class GenesisVisitante : TSqlFragmentVisitor
             return null;
         }
         return actual.Count == 1 ? actual.Values.First() : null;
+    }
+
+    // a.dFecha dentro de una subconsulta cuyo FROM no tiene «a»: es de la consulta de afuera, un valor fijo para cada
+    // ejecución de la subconsulta. DATEADD(DAY, 1, a.dFecha) no impide el índice de la tabla de la subconsulta
+    // (usuaria, 9 dic., PRB06 pa_RiesgosAnexo15A: «WHERE CAST(dFecCamb AS DATE) = DATEADD(DAY, 1, a.dCtaSaldoFecha)»).
+    private bool EsDeLaConsultaExterna(ColumnReferenceExpression columna)
+    {
+        if (columna.MultiPartIdentifier == null || tablasDelFrom.Count < 2) return false;
+        var partes = columna.MultiPartIdentifier.Identifiers;
+        if (partes.Count < 2) return false;
+        string calificador = partes[partes.Count - 2].Value;
+        return !tablasDelFrom.Peek().ContainsKey(calificador) && tablasDelFrom.Any(m => m.ContainsKey(calificador));
     }
 
     private static string NombreColumna(ColumnReferenceExpression columna)
@@ -1536,6 +1561,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         opcionalesDelFrom.Push(opcionales);
         consultasConFrom.Push(consulta.FromClause != null);
         consultasEnCurso.Push(consulta);
+        MarcarUnionesQueSeSuman(consulta);
         // Una subconsulta dentro de un ON o un WHERE no hereda «estar en una condición»: lo que devuelve su SELECT
         // (SELECT ISNULL(nConsEquivalente, nConsValor) …) no filtra; su propio WHERE vuelve a contar (usuaria, 22 nov.).
         int condicionDeAfuera = profundidadCondicion;
@@ -1639,7 +1665,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
         // DISTINCT con JOIN: puede estar ocultando filas repetidas por una condición incompleta.
         if (consulta.UniqueRowFilter == UniqueRowFilter.Distinct && consulta.FromClause != null
-            && consulta.FromClause.TableReferences.Any(r => r is QualifiedJoin))
+            && consulta.FromClause.TableReferences.Any(r => r is QualifiedJoin) && !JoinSoloFiltraLoSeleccionado(consulta))
             Agregar("DISTINCT_CON_JOIN", consulta.StartLine);
 
         RevisarSubconsultasRepetidas(consulta);
@@ -1712,7 +1738,45 @@ public class GenesisVisitante : TSqlFragmentVisitor
                     "segunda", derecha.SelectElements.Count, "operacion", union.BinaryQueryExpressionType.ToString().ToUpperInvariant());
         if (union.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !union.All
             && !unionesNecesarios.Contains(union.StartOffset))
-            Agregar("UNION_SIN_ALL", LineaDelUnion(union));
+            Agregar(unionesQueSeSuman.Contains(union.StartOffset) ? "UNION_EN_SUMA" : "UNION_SIN_ALL", LineaDelUnion(union));
+    }
+
+    // SELECT moneda, SUM(importe) FROM (SELECT … UNION SELECT …) X: el UNION quita las filas iguales antes de sumar; si
+    // dos importes coinciden (misma moneda y mismo monto), uno se pierde y el total sale menor (usuaria, 9 dic., PRB06
+    // pa_RiesgosAnexo15A L841 y 15B L1114; comprobado en SQL Server: 1500 + 1500 da 1500 con UNION y 3000 con UNION ALL).
+    private readonly HashSet<int> unionesQueSeSuman = new HashSet<int>();
+
+    private void MarcarUnionesQueSeSuman(QuerySpecification consulta)
+    {
+        if (consulta.FromClause == null) return;
+        var suma = new GenesisBuscaSuma();
+        foreach (var elemento in consulta.SelectElements) elemento.Accept(suma);
+        if (!suma.Encontrado) return;
+        foreach (var referencia in consulta.FromClause.TableReferences) MarcarUnionesDerivadas(referencia);
+    }
+
+    private void MarcarUnionesDerivadas(TableReference referencia)
+    {
+        var derivada = referencia as QueryDerivedTable;
+        if (derivada != null) { MarcarUnionesDe(derivada.QueryExpression); return; }
+        var calificado = referencia as QualifiedJoin;
+        if (calificado != null) { MarcarUnionesDerivadas(calificado.FirstTableReference); MarcarUnionesDerivadas(calificado.SecondTableReference); return; }
+        var sinCalificar = referencia as UnqualifiedJoin;
+        if (sinCalificar != null) { MarcarUnionesDerivadas(sinCalificar.FirstTableReference); MarcarUnionesDerivadas(sinCalificar.SecondTableReference); return; }
+        var parentesis = referencia as JoinParenthesisTableReference;
+        if (parentesis != null) MarcarUnionesDerivadas(parentesis.Join);
+    }
+
+    // Solo los UNION de primer nivel de la tabla derivada (no los de una subconsulta más adentro).
+    private void MarcarUnionesDe(QueryExpression consulta)
+    {
+        var parentesis = consulta as QueryParenthesisExpression;
+        if (parentesis != null) { MarcarUnionesDe(parentesis.QueryExpression); return; }
+        var union = consulta as BinaryQueryExpression;
+        if (union == null) return;
+        if (union.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !union.All) unionesQueSeSuman.Add(union.StartOffset);
+        MarcarUnionesDe(union.FirstQueryExpression);
+        MarcarUnionesDe(union.SecondQueryExpression);
     }
 
     // CTE con otra cantidad de columnas que su lista (8159) y dos CTE con el mismo nombre (239).
@@ -2287,6 +2351,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
             if (RevisarIsnull(llamada, columna, "condicion", ejemplo)) return;
         }
         if (NoEsFisica(TablaDe(columna))) return;
+        if (EsDeLaConsultaExterna(columna)) return;
         Agregar("FUNCION_SOBRE_COLUMNA", comparacion.StartLine, "funcion", funcion, "columna", Texto(columna),
                 "expresion", Texto(lado), "comparacion", Texto(comparacion), "ejemplo", ejemplo);
     }
@@ -2539,8 +2604,56 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private void RevisarCaseSinElse(TSqlFragment caso, ScalarExpression sino)
     {
         if (sino == null && !casesEnAgregado.Contains(caso.StartOffset) && !WhereCubreElCase(caso as SimpleCaseExpression)
-            && !DevuelveLoComparado(caso as SearchedCaseExpression))
+            && !DevuelveLoComparado(caso as SearchedCaseExpression) && !CubreTodosLosValores(caso as SearchedCaseExpression))
             Agregar("CASE_SIN_ELSE", caso.StartLine);
+    }
+
+    // WHEN x IN ('1010', '1020') … WHEN x = '2052' … WHEN x NOT IN ('1010', '1020', '2052') … WHEN x IS NULL: todo
+    // valor cae en un WHEN (el NOT IN solo excluye valores ya cubiertos antes, y el NULL tiene el suyo); el ELSE nunca
+    // se usaría (usuaria, 9 dic., PRB06 pa_RiesgosAnexo15A, cPersJurTpo). Sin «IS NULL», el NULL sí llega al ELSE.
+    private static bool CubreTodosLosValores(SearchedCaseExpression caso)
+    {
+        if (caso == null || caso.WhenClauses.Count < 2) return false;
+        string columna = null;
+        var cubiertos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var excluidos = new List<string>();
+        bool hayNegacion = false, hayNulo = false;
+        foreach (var cuando in caso.WhenClauses)
+        {
+            var condicion = cuando.WhenExpression;
+            while (condicion is BooleanParenthesisExpression) condicion = ((BooleanParenthesisExpression)condicion).Expression;
+            ScalarExpression sujeto;
+            var en = condicion as InPredicate;
+            var igual = condicion as BooleanComparisonExpression;
+            var nulo = condicion as BooleanIsNullExpression;
+            if (en != null && en.Subquery == null && en.Values.Count > 0)
+            {
+                sujeto = en.Expression;
+                var valores = en.Values.Select(v => SinParentesis(v) as Literal).ToList();
+                if (valores.Any(v => v == null || v is NullLiteral)) return false;
+                if (en.NotDefined) { hayNegacion = true; excluidos.AddRange(valores.Select(v => v.Value)); }
+                else foreach (var v in valores) cubiertos.Add(v.Value);
+            }
+            else if (igual != null && (igual.ComparisonType == BooleanComparisonType.Equals
+                                       || igual.ComparisonType == BooleanComparisonType.NotEqualToBrackets
+                                       || igual.ComparisonType == BooleanComparisonType.NotEqualToExclamation))
+            {
+                var valor = SinParentesis(igual.SecondExpression) as Literal;
+                sujeto = igual.FirstExpression;
+                if (valor == null) { valor = SinParentesis(igual.FirstExpression) as Literal; sujeto = igual.SecondExpression; }
+                if (valor == null || valor is NullLiteral) return false;
+                if (igual.ComparisonType == BooleanComparisonType.Equals) cubiertos.Add(valor.Value);
+                else { hayNegacion = true; excluidos.Add(valor.Value); }
+            }
+            else if (nulo != null && !nulo.IsNot) { sujeto = nulo.Expression; hayNulo = true; }
+            else return false;
+            var col = SinParentesis(sujeto) as ColumnReferenceExpression;
+            if (col == null) return false;
+            string nombre = Texto(col);
+            if (columna == null) columna = nombre;
+            else if (!string.Equals(columna, nombre, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return hayNegacion && hayNulo && excluidos.All(v => cubiertos.Contains(v));
     }
 
     // «CASE WHEN MIN(x) = MAX(x) THEN MAX(x) END» o «CASE WHEN A.c <> C.c THEN A.c END»: un solo WHEN que devuelve el
@@ -2601,6 +2714,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         }
         var funcion = divisor as FunctionCall;
         if (funcion != null && string.Equals(funcion.FunctionName.Value, "NULLIF", StringComparison.OrdinalIgnoreCase)) return;
+        if (CountQueNoFalla(funcion, expresion.FirstExpression)) return;
         var variableDivisor = divisor as VariableReference;
         if (variableDivisor != null && variablesValidadasEnCero.Contains(variableDivisor.Name)) return;
         // SUM(IIF(x = 0, NULL, x)): el divisor ya convierte el 0 en NULL por dentro (usuaria, 28 nov.).
@@ -2610,6 +2724,79 @@ public class GenesisVisitante : TSqlFragmentVisitor
         if (!Contiene(divisor, "@") && !(divisor is ColumnReferenceExpression) && !(divisor is VariableReference) && !(divisor is FunctionCall)
             && !(divisor is BinaryExpression)) return;
         Agregar("DIVISION_SIN_NULLIF", expresion.StartLine, "expresion", Texto(expresion), "divisor", Texto(divisor));
+    }
+
+    // SELECT DISTINCT PC.cPersCod FROM #DetalleCapta PC JOIN Persona P ON P.cPersCod = PC.cPersCod WHERE P.cPersNombre
+    // LIKE …: todo lo que se devuelve es de una sola tabla y cada JOIN se une por igualdad con una columna devuelta; el
+    // JOIN solo filtra y las repetidas vienen de la propia tabla (una persona con varias cuentas). El DISTINCT es
+    // necesario, no oculta un JOIN incompleto (usuaria, 9 dic., PRB06 pa_RiesgosAnexo15B).
+    private static bool JoinSoloFiltraLoSeleccionado(QuerySpecification consulta)
+    {
+        var seleccionadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string calificador = null;
+        foreach (var elemento in consulta.SelectElements)
+        {
+            var escalar = elemento as SelectScalarExpression;
+            var columna = escalar == null ? null : SinParentesis(escalar.Expression) as ColumnReferenceExpression;
+            if (columna == null || columna.MultiPartIdentifier == null || columna.MultiPartIdentifier.Identifiers.Count < 2)
+                return false;
+            var partes = columna.MultiPartIdentifier.Identifiers;
+            string propio = partes[partes.Count - 2].Value;
+            if (calificador == null) calificador = propio;
+            else if (!string.Equals(calificador, propio, StringComparison.OrdinalIgnoreCase)) return false;
+            seleccionadas.Add(propio + "." + partes[partes.Count - 1].Value);
+        }
+        if (seleccionadas.Count == 0) return false;
+        var joins = new List<QualifiedJoin>();
+        foreach (var referencia in consulta.FromClause.TableReferences) JuntarJoins(referencia, joins);
+        return joins.Count > 0 && joins.All(j => CondicionesConAnd(j.SearchCondition).Any(c =>
+        {
+            var igual = c as BooleanComparisonExpression;
+            if (igual == null || igual.ComparisonType != BooleanComparisonType.Equals) return false;
+            return new[] { igual.FirstExpression, igual.SecondExpression }.Any(lado =>
+            {
+                var col = SinParentesis(lado) as ColumnReferenceExpression;
+                if (col == null || col.MultiPartIdentifier == null || col.MultiPartIdentifier.Identifiers.Count < 2) return false;
+                var p = col.MultiPartIdentifier.Identifiers;
+                return seleccionadas.Contains(p[p.Count - 2].Value + "." + p[p.Count - 1].Value);
+            });
+        }));
+    }
+
+    private static void JuntarJoins(TableReference referencia, List<QualifiedJoin> joins)
+    {
+        var calificado = referencia as QualifiedJoin;
+        if (calificado != null)
+        {
+            joins.Add(calificado);
+            JuntarJoins(calificado.FirstTableReference, joins);
+            JuntarJoins(calificado.SecondTableReference, joins);
+            return;
+        }
+        var sinCalificar = referencia as UnqualifiedJoin;
+        if (sinCalificar != null) { JuntarJoins(sinCalificar.FirstTableReference, joins); JuntarJoins(sinCalificar.SecondTableReference, joins); return; }
+        var parentesis = referencia as JoinParenthesisTableReference;
+        if (parentesis != null) JuntarJoins(parentesis.Join, joins);
+    }
+
+    // SUM(nSaldo) / COUNT(*): con filas, COUNT(*) es al menos 1; sin filas, SUM da NULL y NULL / 0 es NULL, sin error
+    // (comprobado en SQL Server, usuaria, 9 dic., PRB06 pa_RiesgosAnexo15A). Con GROUP BY, cada grupo tiene al menos una
+    // fila. Solo COUNT(*) / COUNT(1): COUNT(col) es 0 si la columna viene toda en NULL.
+    private bool CountQueNoFalla(FunctionCall divisor, ScalarExpression dividendo)
+    {
+        if (divisor == null || divisor.CallTarget != null) return false;
+        string nombre = divisor.FunctionName.Value;
+        if (!string.Equals(nombre, "COUNT", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(nombre, "COUNT_BIG", StringComparison.OrdinalIgnoreCase)) return false;
+        if (divisor.OverClause != null || divisor.Parameters.Count != 1) return false;
+        var parametro = SinParentesis(divisor.Parameters[0]);
+        bool estrella = parametro is ColumnReferenceExpression
+            && ((ColumnReferenceExpression)parametro).ColumnType == ColumnType.Wildcard;
+        if (!estrella && !(parametro is IntegerLiteral)) return false;
+        if (consultasEnCurso.Count > 0 && consultasEnCurso.Peek().GroupByClause != null) return true;
+        var agregado = SinParentesis(dividendo) as FunctionCall;
+        return agregado != null && agregado.CallTarget == null && agregado.OverClause == null
+            && new[] { "SUM", "AVG", "MIN", "MAX" }.Contains(agregado.FunctionName.Value.ToUpperInvariant());
     }
 
     // --- Control de flujo y transacciones -----------------------------------------------------------------

@@ -12,6 +12,8 @@ los observe: aquí no se «arregla» nada.
 
 import codecs
 
+from app.analizadores.saltos_linea import normalizar_saltos
+
 _MARCAS = (
     (codecs.BOM_UTF8, "utf-8-sig"),
     (codecs.BOM_UTF32_LE, "utf-32"),
@@ -35,7 +37,12 @@ def _parece_utf16_sin_marca(datos: bytes) -> str:
 
 
 def decodificar(datos: bytes) -> tuple[str, str]:
-    """Devuelve (texto, codificación usada)."""
+    """Devuelve (texto, codificación usada), con los saltos solo «\r» pasados a «\n» (usuaria, 9 dic., PRB07)."""
+    texto, codificacion = _decodificar(datos)
+    return normalizar_saltos(texto), codificacion
+
+
+def _decodificar(datos: bytes) -> tuple[str, str]:
     for marca, codificacion in _MARCAS:
         if datos.startswith(marca):
             return datos.decode(codificacion, errors="replace"), codificacion

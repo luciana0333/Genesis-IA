@@ -618,6 +618,14 @@ def _union_sin_all(h: Dict) -> Partes:
             "UNION compara todo el resultado para eliminar duplicados y es más lento.")
 
 
+def _union_en_suma(h: Dict) -> Partes:
+    # El UNION alimenta un SUM: si dos filas son iguales (mismo monto, misma moneda) se cuenta una sola vez y el total
+    # sale menor (usuaria, 9 dic., PRB06 pa_RiesgosAnexo15A/B, anexo regulatorio). Alto.
+    return ("Se identificó un UNION sin ALL en una consulta cuyo resultado luego se suma (SUM).",
+            "Se recomienda usar UNION ALL, ya que UNION elimina las filas repetidas y, si dos filas tienen los mismos "
+            "valores (por ejemplo, el mismo monto en la misma moneda), una se pierde y el total sale menor.")
+
+
 def _distinct(h: Dict) -> Partes:
     return ("Se identificó un SELECT DISTINCT con JOIN.",
             "Se recomienda revisar las condiciones del JOIN, ya que el DISTINCT puede estar ocultando filas repetidas "
@@ -960,6 +968,7 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "LIKE_COMODIN_INICIO": (Severidad.BAJO, _like),
     "OR_ENTRE_COLUMNAS": (Severidad.BAJO, _or),
     "UNION_SIN_ALL": (Severidad.BAJO, _union_sin_all),
+    "UNION_EN_SUMA": (Severidad.ALTO, _union_en_suma),  # el total puede salir menor (usuaria, 9 dic.)
     "DISTINCT_CON_JOIN": (Severidad.BAJO, _distinct),
     "ORDER_BY_EN_INSERT": (Severidad.BAJO, _orden_insert),
     "ANIDAMIENTO_EXCESIVO": (Severidad.BAJO, _anidamiento),

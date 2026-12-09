@@ -52,7 +52,7 @@ class LecturaCompletaDeTabla(unittest.TestCase):
 
     def test_no_se_marca(self):
         casos = {
-            "se usa más del 10 %": _plan(4_000_000, 4_000_000, 500_000),
+            "se usa más del 15 %": _plan(4_000_000, 4_000_000, 640_000),
             "menos de un millón de filas": _plan(900_000, 900_000, 10),
             "el Scan ya descarta la mayoría (es lectura residual)": _plan(4_000_000, 1_000_000, 10),
         }
@@ -62,8 +62,30 @@ class LecturaCompletaDeTabla(unittest.TestCase):
         self.assertEqual(_reglas(analizar_plan_negocio(casos["el Scan ya descarta la mayoría (es lectura residual)"])),
                          ["LECTURA_RESIDUAL_ELEVADA"])
 
-    def test_reportes_no_cambia(self):
-        self.assertEqual(_reglas(analizar_plan_reporte(_plan(4_658_459, 4_612_906, 6_875))), ["LECTURA_RESIDUAL_ELEVADA"])
+    def test_reportes_no_tiene_lectura_completa(self):
+        # Reportes no tiene «Lectura completa de tabla»; y desde el 9 dic. la residual exige devolver el 65 % o menos:
+        # un Scan que devuelve el 99 % ya no sale como residual (usuaria, PRB06).
+        self.assertEqual(_reglas(analizar_plan_reporte(_plan(4_658_459, 4_612_906, 6_875))), [])
+        self.assertEqual(_reglas(analizar_plan_reporte(_plan(4_658_459, 6_875, 6_875))), ["LECTURA_RESIDUAL_ELEVADA"])
+
+    def test_residual_hasta_el_65_por_ciento(self):
+        # Negocio y Reportes usan la misma regla: 65 % devuelto se marca, 65.01 % no.
+        for analizar in (analizar_plan_negocio, analizar_plan_reporte):
+            with self.subTest(analizar.__name__):
+                self.assertIn("LECTURA_RESIDUAL_ELEVADA", _reglas(analizar(_plan(2_000_000, 1_300_000, 1_300_000))))
+                self.assertNotIn("LECTURA_RESIDUAL_ELEVADA", _reglas(analizar(_plan(2_000_000, 1_300_200, 1_300_200))))
+                # Captaciones (PRB06 15A, consulta 24): devuelve el 99.95 %.
+                self.assertNotIn("LECTURA_RESIDUAL_ELEVADA", _reglas(analizar(_plan(1_372_819, 1_372_181, 1_372_181))))
+
+
+class CorteDel15PorCiento(unittest.TestCase):
+    def test_captaciones_prb06_es_lectura_completa(self):
+        # pa_RiesgosAnexo15A: lee 1,372,819, devuelve 1,372,181 y el Filter deja 139,267 (10.14 %).
+        self.assertEqual(_reglas(analizar_plan_negocio(_plan(1_372_819, 1_372_181, 139_267))), ["LECTURA_COMPLETA_TABLA"])
+
+    def test_limite(self):
+        self.assertEqual(_reglas(analizar_plan_negocio(_plan(2_000_000, 2_000_000, 300_000))), ["LECTURA_COMPLETA_TABLA"])
+        self.assertEqual(_reglas(analizar_plan_negocio(_plan(2_000_000, 2_000_000, 300_002))), [])
 
 
 if __name__ == "__main__":
