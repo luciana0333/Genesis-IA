@@ -266,4 +266,12 @@ REGLAS_DICCIONARIO_TABLAS = {
         alcance="tabla",
         activo=False,
     ),
+    "TRANSACCION_INCOMPLETA": ReglaDiccionario(
+        codigo="TRANSACCION_INCOMPLETA",
+        nombre="Transacción sin COMMIT o ROLLBACK",
+        severidad="alto",
+        descripcion="Si el script del diccionario usa BEGIN TRANSACTION, tiene su COMMIT y su ROLLBACK (usuaria, 11 dic.).",
+        alcance="tabla",
+        activo=True,
+    ),
 }

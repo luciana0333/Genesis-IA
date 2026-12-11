@@ -54,9 +54,9 @@ INNER JOIN dbo.Persona P1 WITH (NOLOCK) ON P1.cPersCod = C.cPersCod
 INNER JOIN dbo.Persona P2 WITH (NOLOCK) ON P2.cPersCod = C.cPersCod
 INNER JOIN dbo.Persona P3 WITH (NOLOCK) ON P3.cPersCod = C.cPersCod
 INNER JOIN dbo.Persona P4 WITH (NOLOCK) ON P4.cPersCod = C.cPersCod""",
-    "el mismo código repetido": """SELECT A.c FROM dbo.Producto P WITH (NOLOCK)
+    "el mismo código por la misma columna": """SELECT A.c FROM dbo.Producto P WITH (NOLOCK)
 INNER JOIN dbo.Constante A WITH (NOLOCK) ON A.nConsValor = P.n1 AND A.nConsCod = 1
-INNER JOIN dbo.Constante B WITH (NOLOCK) ON B.nConsValor = P.n2 AND B.nConsCod = 1
+INNER JOIN dbo.Constante B WITH (NOLOCK) ON [P].[n1] = B.nConsValor AND B.nConsCod = 1
 INNER JOIN dbo.Constante C WITH (NOLOCK) ON C.nConsValor = P.n3 AND C.nConsCod = 3
 INNER JOIN dbo.Constante D WITH (NOLOCK) ON D.nConsValor = P.n4 AND D.nConsCod = 4""",
     "a uno le falta el filtro fijo": """SELECT A.c FROM dbo.Producto P WITH (NOLOCK)
@@ -77,7 +77,47 @@ INNER JOIN dbo.Persona WITH (NOLOCK) ON dbo.Persona.cPersCod = C.c4""",
 }
 
 
+# Catálogo con un código repetido por columnas distintas: se pide validar (usuaria, 10 dic., PRB10).
+SE_VALIDA = {
+    "el caso real (moneda del monto y del deducible)": """SELECT d.c, e.c, f.c, g.c
+FROM Logistica.SiniestroDetalle c WITH(NOLOCK)
+INNER JOIN Logistica.ConstanteLogistico d WITH(NOLOCK) on d.nConsValor = c.nEstado and d.nConsCod = 2424
+INNER JOIN Logistica.ConstanteLogistico e WITH(NOLOCK) ON e.nConsValor = c.nTipo AND e.nConsCod = 2525
+LEFT JOIN Logistica.ConstanteLogistico f WITH(NOLOCK) ON f.nConsValor = c.nTipoMonedaMonto AND f.nConsCod = 8
+LEFT JOIN Logistica.ConstanteLogistico g WITH(NOLOCK) ON g.nConsValor = c.nTipoMonedaDeducible AND g.nConsCod = 8""",
+    "todos con el mismo código, al revés y con función": """SELECT A.c FROM dbo.Producto P WITH (NOLOCK)
+INNER JOIN dbo.Constante A WITH (NOLOCK) ON P.n1 = A.nConsValor AND A.nConsCod = 1
+INNER JOIN dbo.Constante B WITH (NOLOCK) ON ISNULL(P.n2, 0) = B.nConsValor AND B.nConsCod = 1
+INNER JOIN dbo.Constante C WITH (NOLOCK) ON C.nConsValor = P.n3 AND 1 = C.nConsCod
+INNER JOIN dbo.Constante D WITH (NOLOCK) ON D.nConsValor = P.n4
+WHERE D.nConsCod = 1""",
+}
+
+
 class TablaRepetidaCatalogoTest(unittest.TestCase):
+    def test_codigo_repetido_por_otra_columna_se_pide_validar(self):
+        for caso, consulta in SE_VALIDA.items():
+            with self.subTest(caso=caso):
+                hallazgos = [h for h in verificar_procedimiento_normal(_pa(consulta))
+                             if h.regla.startswith("TABLA_REPETIDA")]
+                self.assertEqual([(h.regla, h.severidad.value) for h in hallazgos],
+                                 [("TABLA_REPETIDA_VALIDAR", "bajo")])
+                self.assertEqual(len(hallazgos[0].lineas), 4)
+
+    def test_mensaje_de_validar(self):
+        consulta = SE_VALIDA["el caso real (moneda del monto y del deducible)"]
+        mensaje = next(h.mensaje for h in verificar_procedimiento_normal(_pa(consulta))
+                       if h.regla == "TABLA_REPETIDA_VALIDAR")
+        self.assertEqual(mensaje, (
+            "Se identificaron 4 JOIN sobre la tabla 'Logistica.ConstanteLogistico' que, si bien obtienen datos "
+            "distintos, consultan la misma tabla. Se recomienda validar si es posible unificarlos o reducir la "
+            "cantidad de JOIN, ya que cada uno es un acceso adicional a la tabla."))
+
+    def test_solo_una_tarjeta_por_consulta_de_catalogo(self):
+        for consulta in (*NO_SE_MARCA.values(), *SE_MARCA.values()):
+            self.assertNotIn("TABLA_REPETIDA_VALIDAR",
+                             [h.regla for h in verificar_procedimiento_normal(_pa(consulta))])
+
     def test_catalogo_con_codigos_distintos_no_se_marca(self):
         for caso, consulta in NO_SE_MARCA.items():
             with self.subTest(caso=caso):

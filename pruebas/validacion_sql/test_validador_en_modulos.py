@@ -52,9 +52,10 @@ class ValidadorEnModulos(unittest.TestCase):
         for tipo in ("tabla_estructura", "tabla", "procedimiento", "funcion"):
             with self.subTest(tipo):
                 self.assertNotIn("TEXTO_MAS_NUMERO", _reglas(validar_para_modulo(tipo, pa)))
-        # Lo que impide crear el PA sí sigue saliendo (variable no declarada: Msg 137).
+        # El cuerpo tampoco se revisa en Diccionarios (usuaria, 11 dic.: solo el procedimiento y sus parámetros).
         no_crea = "CREATE PROCEDURE dbo.PA_Prueba_Sel AS\nBEGIN\n  SELECT @nNoExiste\nEND"
-        self.assertIn("VARIABLE_NO_DECLARADA", _reglas(validar_para_modulo("procedimiento", no_crea)))
+        self.assertIn("VARIABLE_NO_DECLARADA", _reglas(validar_para_modulo("procedimiento_normal", no_crea)))
+        self.assertEqual(_reglas(validar_para_modulo("procedimiento", no_crea)), [])
 
     def test_error_de_sintaxis_sale_en_todos_los_modulos(self):
         roto = "CREATE TABLE dbo.Cliente (nClienteId INT,, cNombre VARCHAR(50))"

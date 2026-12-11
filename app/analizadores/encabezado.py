@@ -315,10 +315,14 @@ def _leer_fecha(texto: str) -> Optional[datetime.date]:
     return None
 
 
-def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datetime.date] = None) -> Optional[Tuple[int, str]]:
+def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datetime.date] = None,
+                                    siempre: bool = False) -> Optional[Tuple[int, str]]:
     """
     (posición, mensaje) si el procedimiento se define con ALTER, su encabezado dice que se creó hace poco (hasta
     DIAS_RECIEN_CREADO días) y no registra ningún cambio en su historial: podría ser un CREATE. None si no.
+    «siempre» (Procedimientos; usuaria, 11 dic., PRB10 PA_RegistroEdifTerrIns_Sel_Detalle, creado el 31/07/2026): se
+    contrasta el encabezado aunque se haya creado hace más días. Si el procedimiento ya existe, falta el cambio en su
+    historial, y el mensaje también lo dice.
     """
     procedimiento = _PROCEDIMIENTO.search(limpio)
     if not procedimiento or not re.match(r"ALTER\b", procedimiento.group(0), re.IGNORECASE):
@@ -328,7 +332,10 @@ def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datet
     creacion = _FECHA_DE_CREACION.search(encabezado)
     fecha = _leer_fecha(creacion.group("fecha")) if creacion else None
     hoy = hoy or datetime.date.today()
-    if fecha is None or not 0 <= (hoy - fecha).days <= DIAS_RECIEN_CREADO:
+    if fecha is None or fecha > hoy:
+        return None
+    reciente = (hoy - fecha).days <= DIAS_RECIEN_CREADO
+    if not reciente and not siempre:
         return None
     # Un cambio registrado es otra línea del encabezado con fecha (no la de creación ni el ejemplo de ejecución).
     linea_creacion = encabezado.count("\n", 0, creacion.start())
@@ -336,6 +343,13 @@ def alter_de_un_procedimiento_nuevo(texto: str, limpio: str, hoy: Optional[datet
         if numero != linea_creacion and _FECHA_EN_LINEA.search(linea) and not _NO_ES_CAMBIO.search(linea):
             return None
     escrita = creacion.group("fecha")
+    if not reciente:
+        return procedimiento.start(), (
+            f"Se observa que el encabezado indica que el procedimiento fue creado el {escrita} y no registra cambios en "
+            f"su historial, pero se define con ALTER PROCEDURE. Se recomienda validar si el procedimiento ya existe en "
+            f"producción. Si es nuevo, usar CREATE PROCEDURE, ya que el ALTER fallará al desplegarse (error 208). Si ya "
+            f"existe, registrar el cambio en el historial del encabezado."
+        )
     return procedimiento.start(), (
         f"Se observa que el procedimiento fue creado recientemente ({escrita}) y no cuenta con historial de cambios, "
         f"pero se define con ALTER PROCEDURE. Se recomienda validar si corresponde usar CREATE PROCEDURE, ya que, si "

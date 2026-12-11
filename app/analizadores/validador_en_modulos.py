@@ -77,13 +77,22 @@ def _cajitas(tipo: str, sql: str, diccionario: str, indices: str, esquema: str =
 
 # --- Firma sola en Diccionarios (usuaria, 23 nov.) -------------------------------------------------------------------
 _SIN_COMENTARIOS_NI_TEXTOS = re.compile(r"/\*[\s\S]*?(?:\*/|$)|--[^\n]*|'(?:[^']|'')*'?")
+_GO = re.compile(r"^[ \t]*GO\b[ \t]*\d*[ \t]*$", re.IGNORECASE | re.MULTILINE)
+_CUERPO_DE_FUNCION = re.compile(r"\b(?:BEGIN|RETURN)\b", re.IGNORECASE)
 _CABECERA = re.compile(r"\b(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?(PROC(?:EDURE)?|FUNCTION)\b", re.IGNORECASE)
 
 
-def _tiene_cuerpo(limpio: str, desde: int, hasta: int) -> bool:
-    """Si la firma que empieza en `desde` trae su AS (fuera de paréntesis) antes de `hasta`. El AS de
-    «@p AS INT» o de EXECUTE AS no es el cuerpo (firma_sql)."""
-    return fin_de_la_firma(limpio, desde, hasta) is not None
+def _fin_de_la_firma(limpio: str, es_procedimiento: bool, desde: int, hasta: int) -> int:
+    """Dónde termina la firma que empieza en `desde`: su AS, el GO que la cierra o, en una función escrita sin AS, el
+    BEGIN o RETURN de su cuerpo; si no hay nada de eso, `hasta` (se pegó solo hasta los parámetros)."""
+    separador = _GO.search(limpio, desde, hasta)
+    if separador:
+        hasta = separador.start()
+    fin = fin_de_la_firma(limpio, desde, hasta)
+    if not es_procedimiento:
+        cuerpo = _CUERPO_DE_FUNCION.search(limpio, desde, hasta if fin is None else fin)
+        fin = cuerpo.start() if cuerpo else fin
+    return hasta if fin is None else fin
 
 
 def _cuerpo_minimo(es_procedimiento: bool, firma_limpia: str) -> str:
@@ -106,33 +115,32 @@ def _ultima_linea(texto: str) -> int:
 def _partes_a_validar(tipo: str, texto: str) -> List[tuple]:
     """(a_validar, original, tope) de cada parte de la cajita del objeto.
 
-    En Diccionarios se pega solo la firma (ALTER PROCEDURE x (@a INT, …)) sin el AS ni el cuerpo, a veces varias
-    firmas juntas (usuaria, 23 nov.: «como solo está validando no necesita todo completo»). Para que el validador no
-    diga «fin de archivo inesperado», cada firma se valida por separado con un cuerpo mínimo agregado por dentro; los
-    errores de la firma (una coma, un tipo mal escrito) se siguen viendo. Cada parte lleva delante tantos saltos de
-    línea como líneas hay antes, así los números de línea son los de la cajita. Si todas traen su AS, la cajita se
-    valida entera, como siempre. `tope`: última línea de la parte (None si no se le agregó nada)."""
+    En Diccionarios solo importan el procedimiento (o la función) y sus parámetros (usuaria, 23 nov. y 11 dic.: «ignorar
+    lo que sigue después»). Se puede pegar solo hasta los parámetros, hasta el AS, el objeto completo o uno cortado a
+    medias, y varios juntos con o sin GO: cada firma se valida por separado, con un cuerpo mínimo agregado por dentro
+    en lugar del suyo. Los errores de la firma (una coma, un tipo mal escrito) se siguen viendo; los del cuerpo son de
+    Procedimientos y Reportes. Cada parte lleva delante tantos saltos de línea como líneas hay antes, así los números
+    de línea son los de la cajita. `tope`: última línea de la parte (None si no se le agregó nada)."""
     entero = [(texto, texto, None)]
     if tipo not in ("procedimiento", "funcion"):
         return entero
     limpio = _SIN_COMENTARIOS_NI_TEXTOS.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), texto)
     cabeceras = list(_CABECERA.finditer(limpio))
-    limites = [c.start() for c in cabeceras[1:]] + [len(texto)]
-    if not cabeceras or all(_tiene_cuerpo(limpio, c.end(), fin) for c, fin in zip(cabeceras, limites)):
+    if not cabeceras:
         return entero
+    limites = [c.start() for c in cabeceras[1:]] + [len(texto)]
     partes = []
-    for numero, (cabecera, fin) in enumerate(zip(cabeceras, limites)):
+    for numero, (cabecera, limite) in enumerate(zip(cabeceras, limites)):
+        es_procedimiento = cabecera.group(1).upper().startswith("PROC")
+        fin = _fin_de_la_firma(limpio, es_procedimiento, cabecera.end(), limite)
         desde = 0 if numero == 0 else cabecera.start()
         original = "\n" * texto.count("\n", 0, desde) + texto[desde:fin]
-        if _tiene_cuerpo(limpio, cabecera.end(), fin):
-            partes.append((original, original, None))
-            continue
-        cuerpo = _cuerpo_minimo(cabecera.group(1).upper().startswith("PROC"), limpio[cabecera.end():fin])
         firma = original.rstrip()
         if firma.endswith(";"):
             # «ALTER PROCEDURE x (@a INT);» pegado solo como firma: ese ; final no hace daño (usuaria, 23 nov.). Se
             # cambia por un espacio para no mover las columnas.
             firma = firma[:-1] + " "
+        cuerpo = _cuerpo_minimo(es_procedimiento, limpio[cabecera.end():fin])
         partes.append((firma + cuerpo, original, _ultima_linea(original)))
     return partes
 

@@ -63,6 +63,8 @@ _CORTA = ("DECLARE @cLargo VARCHAR(100) = 'x', @cMax VARCHAR(MAX) = 'x', @cCorto
           "DECLARE @CATALOGOS TABLE (nConsCod INT, nConsValor INT, nConsEquivalente VARCHAR(4000), cCorto VARCHAR(10), "
           "cMax VARCHAR(MAX))\n")
 
+_T = "CREATE TABLE #T (c VARCHAR(200) COLLATE SQL_Latin1_General_CP1_CI_AS, k INT)\n"
+
 DATO_CORTADO = {
     "caso real (OPENJSON WITH)": "SELECT @cCorto = cCorreoElec FROM OPENJSON(@cJson) WITH (cCorreoElec VARCHAR(200) '$.cCorreoElec')",
     "OPENJSON con alias": "SELECT @cCorto = J.cCorreoElec FROM OPENJSON(@cJson) WITH (cCorreoElec VARCHAR(200)) J",
@@ -77,6 +79,21 @@ DATO_CORTADO = {
     "variable tabla con alias": "SET @cCorto = (SELECT C.nConsEquivalente FROM @CATALOGOS C WHERE C.nConsCod = 2201)",
     "SELECT @v = columna de variable tabla": "SELECT @cCorto = nConsEquivalente FROM @CATALOGOS WHERE nConsCod = 2201",
     "DECLARE = subconsulta a variable tabla": "DECLARE @cOtro VARCHAR(3) = (SELECT cCorto FROM @CATALOGOS WHERE nConsCod = 1)",
+    "variable tabla unida a otra tabla": "SELECT @cCorto = C.nConsEquivalente FROM @CATALOGOS C "
+                                         "INNER JOIN dbo.Y Y WITH(NOLOCK) ON Y.n = C.nConsValor WHERE C.nConsCod = 1",
+    # Temporal creada en el mismo script (usuaria, 11 dic., PRB10 PA_BienesAsegurados_Ins_Bienes)
+    "temporal: SELECT @v = c": _T + "SELECT TOP 1 @cCorto = c, @n = k FROM #T",
+    "temporal: SET = subconsulta": _T + "SET @cCorto = (SELECT c FROM #T WHERE k = 1)",
+    "temporal: DECLARE = subconsulta": _T + "DECLARE @cOtro VARCHAR(4) = (SELECT TOP 1 c FROM #T)",
+    "temporal: ISNULL(subconsulta)": _T + "DECLARE @cOtro VARCHAR(4) = ISNULL((SELECT TOP 1 c FROM #T), '')",
+    "temporal: ISNULL, MAX, UPPER, LTRIM": _T + "SELECT @cCorto = ISNULL(MAX(UPPER(LTRIM(RTRIM(c)))), '') FROM #T",
+    "temporal: COALESCE": _T + "SELECT @cCorto = COALESCE(c, '') FROM #T WHERE k = 1",
+    "temporal: alias": _T + "SELECT @cCorto = X.c FROM tempdb..#T X WHERE X.k = 1",
+    "temporal: con JOIN": _T + "SELECT @cCorto = c FROM #T X INNER JOIN dbo.Y Y WITH(NOLOCK) ON Y.n = X.k WHERE X.k = 1",
+    "temporal: ALTER TABLE ADD": _T + "ALTER TABLE #T ADD d CHAR(60)\nSELECT @cCorto = d FROM #T WHERE k = 1",
+    "temporal: columna MAX": "CREATE TABLE #T (c VARCHAR(MAX), k INT)\nSELECT @cCorto = c FROM #T WHERE k = 1",
+    "temporal: cursor": _T + "DECLARE cur CURSOR FOR SELECT c, k FROM #T\nOPEN cur\nFETCH NEXT FROM cur INTO @cCorto, @n\n"
+                        "WHILE @@FETCH_STATUS = 0 BEGIN FETCH NEXT FROM cur INTO @cCorto, @n END\nCLOSE cur\nDEALLOCATE cur",
     "columna MAX de variable tabla": "SET @cCorto = (SELECT cMax FROM @CATALOGOS WHERE nConsCod = 1)",
 }
 
@@ -93,9 +110,17 @@ NO_SE_CORTA = {
     "columna numérica de variable tabla": "SET @cCorto = (SELECT nConsValor FROM @CATALOGOS WHERE nConsCod = 1)",
     "LEFT sobre la columna": "SET @cCorto = (SELECT LEFT(nConsEquivalente, 40) FROM @CATALOGOS WHERE nConsCod = 1)",
     "STRING_AGG (depende de cuántas filas)": "SELECT @cCorto = STRING_AGG(nConsEquivalente, '') FROM @CATALOGOS",
-    "variable tabla unida a otra tabla": "SELECT @cCorto = C.nConsEquivalente FROM @CATALOGOS C "
-                                         "INNER JOIN dbo.Y Y WITH(NOLOCK) ON Y.n = C.nConsValor WHERE C.nConsCod = 1",
-    "temporal # (tamaño no seguro)": "CREATE TABLE #T (c VARCHAR(4000), k INT)\nSET @cCorto = (SELECT c FROM #T WHERE k = 1)",
+    "temporal: mismo tamaño": "CREATE TABLE #T (c VARCHAR(40), k INT)\nSELECT @cCorto = c FROM #T WHERE k = 1",
+    "temporal: más chica": "CREATE TABLE #T (c VARCHAR(4), k INT)\nSELECT @cCorto = c FROM #T WHERE k = 1",
+    "temporal: columna numérica": _T + "SELECT @cCorto = k FROM #T WHERE k = 1",
+    "temporal: corte a propósito": _T + "SELECT @cCorto = LEFT(c, 40) FROM #T WHERE k = 1",
+    "temporal: CAST a propósito": _T + "SELECT @cCorto = CAST(c AS VARCHAR(40)) FROM #T WHERE k = 1",
+    "temporal que no se crea aquí": "SELECT @cCorto = c FROM #Otra WHERE k = 1",
+    "temporal con SELECT INTO (tamaño desconocido)": "SELECT c, k INTO #Z FROM dbo.Y WITH(NOLOCK)\nSELECT @cCorto = c FROM #Z WHERE k = 1",
+    "temporal: la columna es de la otra tabla": _T + "SELECT @cCorto = Y.c FROM #T X INNER JOIN dbo.Y Y WITH(NOLOCK) ON Y.n = X.k",
+    "temporal: ALTER COLUMN más chica": _T + "ALTER TABLE #T ALTER COLUMN c VARCHAR(4)\nSELECT @cCorto = c FROM #T WHERE k = 1",
+    "temporal: se crea dos veces, una más chica": "IF @n = 1 CREATE TABLE #T (c VARCHAR(40), k INT)\nELSE CREATE TABLE #T (c VARCHAR(200), k INT)\n"
+                                                  "SELECT @cCorto = c FROM #T WHERE k = 1",
 }
 
 
@@ -155,8 +180,17 @@ class DatoCortadoTest(unittest.TestCase):
             _DECLARA + _CORTA + DATO_CORTADO["caso real (SET = subconsulta a variable tabla)"])
             if h.regla == "DATO_CORTADO_EN_VARIABLE"][0]
         self.assertTrue(hallazgo.mensaje.startswith(
-            "Se identificó que la columna nConsEquivalente de @CATALOGOS (VARCHAR(4000)) se guarda en @cCorto, "
+            "Se identificó que la columna nConsEquivalente de @CATALOGOS, declarada como VARCHAR(4000), se asigna a la variable @cCorto, "
             "declarada como VARCHAR(40)."), hallazgo.mensaje)
+
+    def test_mensaje_de_la_temporal(self):
+        hallazgos = [h for h in validar_estructura(
+            "CREATE TABLE #Bien (cUsuario VARCHAR(10))\nDECLARE @cUser VARCHAR(4)\nSELECT TOP 1 @cUser = cUsuario FROM #Bien")
+            if h.regla == "DATO_CORTADO_EN_VARIABLE"]
+        self.assertEqual([(h.severidad.value, h.mensaje) for h in hallazgos], [("alto", (
+            "Se identificó que la columna cUsuario de #Bien, declarada como VARCHAR(10), se asigna a la variable @cUser, "
+            "declarada como VARCHAR(4). Se recomienda validar el tamaño real del dato y mantener ambos con la misma longitud, "
+            "ya que, si supera los 4 caracteres, se truncará y se perderá información."))])
 
     def test_varios_casos_van_en_tabla(self):
         # «cuando son varios casos que vayan en tabla» (usuaria, 7 dic.): una fila por caso, desde 2.

@@ -467,6 +467,30 @@ public class GenesisBuscaSuma : TSqlFragmentVisitor
     }
 }
 
+// Comparaciones de una condición (=, <>, LIKE, BETWEEN, IN), también las de sus subconsultas.
+public class GenesisBuscaComparaciones : TSqlFragmentVisitor
+{
+    public List<TSqlFragment> Encontradas = new List<TSqlFragment>();
+    public override void Visit(BooleanComparisonExpression nodo) { Encontradas.Add(nodo); }
+    public override void Visit(LikePredicate nodo) { Encontradas.Add(nodo); }
+    public override void Visit(BooleanTernaryExpression nodo) { Encontradas.Add(nodo); }
+    public override void Visit(InPredicate nodo) { Encontradas.Add(nodo); }
+}
+
+// Las tablas (o alias) de las columnas de una expresión («» si la columna no lleva alias) y sus variables.
+public class GenesisBuscaOrigenes : TSqlFragmentVisitor
+{
+    public HashSet<string> Tablas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public override void Visit(VariableReference nodo) { Variables.Add(nodo.Name); }
+    public override void Visit(ColumnReferenceExpression nodo)
+    {
+        if (nodo.MultiPartIdentifier == null) return;
+        var partes = nodo.MultiPartIdentifier.Identifiers;
+        Tablas.Add(partes.Count > 1 ? partes[partes.Count - 2].Value : "");
+    }
+}
+
 public class GenesisBuscaAgregado : TSqlFragmentVisitor
 {
     public int Linea;
@@ -520,6 +544,302 @@ public class GenesisBuscaCeroANull : TSqlFragmentVisitor
     {
         if (EsCero(nulo.SecondExpression)) Encontrado = true;
     }
+}
+
+// --- DECIMAL / NUMERIC sin decimales (usuaria, 10 dic., PRB10 dbo.PA_Ins_MovBaja «@nMontoVenta Decimal =0»): SQL Server
+// lo toma como DECIMAL(18,0) y redondea a entero (probado: 1250.75 queda en 1251 y 0.40 en 0). Variables, parámetros,
+// columnas (temporales, variables tabla, WITH de OPENJSON / OPENXML), CAST / CONVERT, .value() de XML y RETURNS.
+// No se marca lo que es entero: por el dato (COUNT, DATEDIFF, un INT…), por el nombre (nMovNro, nCantidad, nDias) o por
+// ser IDENTITY; tampoco DECIMAL(18,0), que se escribió a propósito, ni ROUND(x, 0). DECIMAL(18) solo si es un monto.
+public class GenesisDecimales : TSqlFragmentVisitor
+{
+    public enum Clase { Entero, Decimal, Desconocido }
+    public readonly List<Dictionary<string, object>> Casos = new List<Dictionary<string, object>>();
+
+    private class Declarado { public DataTypeReference Tipo; public int Linea; public bool EsParametro; }
+    private class Conversion { public DataTypeReference Tipo; public ScalarExpression Valor; public TSqlFragment Nodo; }
+    private readonly Dictionary<string, Declarado> variables = new Dictionary<string, Declarado>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<ScalarExpression>> valores = new Dictionary<string, List<ScalarExpression>>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> conOtrosValores = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Conversion> conversiones = new List<Conversion>();
+    private readonly HashSet<int> enOperacion = new HashSet<int>();
+
+    // Nombres de montos y tasas: en cualquier parte del nombre (nMontoVenta, nSaldoCap) o como palabra completa (nTEA).
+    private static readonly Regex NombreDeMonto = new Regex(
+        @"monto|saldo|importe|tasa|inter[eé]s|capital|costo|precio|deuda|porcentaje|porcen|comisi[oó]n|provisi[oó]n|sueldo|"
+        + @"remunera|soles|d[oó]lares|deducible|desembols|dep[oó]sito|retiro|gasto|impuesto|descuento|valorneto|cambio|deprecia",
+        RegexOptions.IgnoreCase);
+    private static readonly HashSet<string> PalabrasDeMonto = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "tea", "tem", "tcea", "trea", "tna", "itf", "igv", "mora", "pago", "abono", "cargo", "cuota", "mto", "sld", "porc", "pct",
+          "ingreso", "ingresos", "egreso", "egresos", "factor", "ratio", "promedio" };
+    private static readonly HashSet<string> PalabrasDeEntero = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "id", "nro", "num", "numero", "número", "cod", "codigo", "código", "cant", "cantidad", "dia", "dias", "día", "días", "mes",
+          "meses", "anio", "anios", "año", "años", "ano", "anho", "periodo", "semestre", "item", "orden", "correlativo", "secuencia",
+          "contador", "conteo", "count", "cont", "edad", "fila", "filas", "registro", "registros", "pagina", "página", "estado", "flag",
+          "plazo", "version", "versión", "tipo", "movnro", "nromov", "linea", "línea", "indice", "índice", "dni", "ruc", "telefono",
+          "celular", "tarjeta", "cuenta", "lote", "moneda", "agencia", "area", "nivel", "minutos", "segundos", "horas", "veces" };
+
+    private static Clase PorNombre(string nombre)
+    {
+        if (string.IsNullOrEmpty(nombre)) return Clase.Desconocido;
+        nombre = nombre.TrimStart('@', '#');
+        var palabras = Regex.Matches(nombre, @"\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+").Cast<Match>().Select(m => m.Value).ToList();
+        bool deEntero = palabras.Any(p => PalabrasDeEntero.Contains(p));
+        // nNroCuota, nCantidadPagos: lo que cuenta manda sobre «cuota» o «pago»; nMontoMes sigue siendo un monto.
+        if (NombreDeMonto.IsMatch(nombre))
+            return palabras.Any(p => p.StartsWith("cant", StringComparison.OrdinalIgnoreCase) || p.Equals("nro", StringComparison.OrdinalIgnoreCase)
+                                     || p.Equals("id", StringComparison.OrdinalIgnoreCase) || p.StartsWith("cod", StringComparison.OrdinalIgnoreCase)
+                                     || p.StartsWith("num", StringComparison.OrdinalIgnoreCase)) ? Clase.Entero : Clase.Decimal;
+        if (deEntero) return Clase.Entero;
+        return palabras.Any(p => PalabrasDeMonto.Contains(p)) ? Clase.Decimal : Clase.Desconocido;
+    }
+
+    // Cantidad de números entre paréntesis: 0 (DECIMAL), 1 (DECIMAL(18)), 2 (DECIMAL(18,2)); -1 si no es DECIMAL / NUMERIC.
+    private static int Tamanos(DataTypeReference tipo)
+    {
+        var sql = tipo as SqlDataTypeReference;
+        if (sql == null || (sql.SqlDataTypeOption != SqlDataTypeOption.Decimal && sql.SqlDataTypeOption != SqlDataTypeOption.Numeric)) return -1;
+        return sql.Parameters.Count;
+    }
+
+    private static Clase PorTipo(DataTypeReference tipo)
+    {
+        var sql = tipo as SqlDataTypeReference;
+        if (sql == null) return Clase.Desconocido;
+        switch (sql.SqlDataTypeOption)
+        {
+            case SqlDataTypeOption.Int: case SqlDataTypeOption.BigInt: case SqlDataTypeOption.SmallInt:
+            case SqlDataTypeOption.TinyInt: case SqlDataTypeOption.Bit: return Clase.Entero;
+            case SqlDataTypeOption.Money: case SqlDataTypeOption.SmallMoney: case SqlDataTypeOption.Float:
+            case SqlDataTypeOption.Real: return Clase.Decimal;
+            case SqlDataTypeOption.Decimal: case SqlDataTypeOption.Numeric:
+                return sql.Parameters.Count > 1 && sql.Parameters[1].Value.TrimStart('0') != "" ? Clase.Decimal : Clase.Entero;
+        }
+        return Clase.Desconocido;
+    }
+
+    private static ScalarExpression Desenvuelta(ScalarExpression e)
+    {
+        while (true)
+        {
+            if (e is ParenthesisExpression) e = ((ParenthesisExpression)e).Expression;
+            else if (e is UnaryExpression) e = ((UnaryExpression)e).Expression;
+            else return e;
+        }
+    }
+
+    private Clase Juntas(IEnumerable<ScalarExpression> partes)
+    {
+        var clases = partes.Where(p => p != null && !(Desenvuelta(p) is NullLiteral)).Select(ClaseDe).ToList();
+        if (clases.Contains(Clase.Decimal)) return Clase.Decimal;
+        return clases.Count > 0 && clases.All(c => c == Clase.Entero) ? Clase.Entero : Clase.Desconocido;
+    }
+
+    private static readonly HashSet<string> FuncionesEnteras = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "COUNT", "COUNT_BIG", "DATEDIFF", "DATEDIFF_BIG", "DATEPART", "YEAR", "MONTH", "DAY", "LEN", "DATALENGTH", "ROW_NUMBER", "RANK",
+          "DENSE_RANK", "NTILE", "CHARINDEX", "PATINDEX", "FLOOR", "CEILING", "SIGN", "SCOPE_IDENTITY", "CHECKSUM" };
+    private static readonly HashSet<string> FuncionesQueConservan = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "SUM", "MAX", "MIN", "AVG", "ABS", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE" };
+
+    private Clase ClaseDe(ScalarExpression expresion)
+    {
+        var e = Desenvuelta(expresion);
+        if (e is IntegerLiteral) return Clase.Entero;
+        if (e is NumericLiteral || e is RealLiteral || e is MoneyLiteral) return Clase.Decimal;
+        var texto = e as StringLiteral;
+        if (texto != null)
+            return Regex.IsMatch(texto.Value, @"^\s*-?\d*\.\d+\s*$") ? Clase.Decimal
+                : Regex.IsMatch(texto.Value, @"^\s*-?\d+\s*$") ? Clase.Entero : Clase.Desconocido;
+        if (e is GlobalVariableExpression) return Clase.Entero;  // @@ROWCOUNT, @@ERROR
+        var variable = e as VariableReference;
+        if (variable != null)
+        {
+            Declarado declarado;
+            var clase = variables.TryGetValue(variable.Name, out declarado) ? PorTipo(declarado.Tipo) : Clase.Desconocido;
+            return clase == Clase.Desconocido ? PorNombre(variable.Name) : clase;
+        }
+        var columna = e as ColumnReferenceExpression;
+        if (columna != null)
+            return columna.MultiPartIdentifier == null ? Clase.Desconocido : PorNombre(columna.MultiPartIdentifier.Identifiers.Last().Value);
+        if (e is CastCall) return PorTipo(((CastCall)e).DataType);
+        if (e is ConvertCall) return PorTipo(((ConvertCall)e).DataType);
+        if (e is TryCastCall) return PorTipo(((TryCastCall)e).DataType);
+        if (e is TryConvertCall) return PorTipo(((TryConvertCall)e).DataType);
+        if (e is CoalesceExpression) return Juntas(((CoalesceExpression)e).Expressions);
+        if (e is NullIfExpression) return ClaseDe(((NullIfExpression)e).FirstExpression);
+        if (e is IIfCall) return Juntas(new[] { ((IIfCall)e).ThenExpression, ((IIfCall)e).ElseExpression });
+        if (e is SearchedCaseExpression)
+            return Juntas(((SearchedCaseExpression)e).WhenClauses.Select(w => w.ThenExpression).Concat(new[] { ((SearchedCaseExpression)e).ElseExpression }));
+        if (e is SimpleCaseExpression)
+            return Juntas(((SimpleCaseExpression)e).WhenClauses.Select(w => w.ThenExpression).Concat(new[] { ((SimpleCaseExpression)e).ElseExpression }));
+        var operacion = e as BinaryExpression;
+        if (operacion != null) return Juntas(new[] { operacion.FirstExpression, operacion.SecondExpression });
+        var subconsulta = e as ScalarSubquery;
+        if (subconsulta != null)
+        {
+            var consulta = subconsulta.QueryExpression as QuerySpecification;
+            var elemento = consulta != null && consulta.SelectElements.Count == 1 ? consulta.SelectElements[0] as SelectScalarExpression : null;
+            return elemento == null ? Clase.Desconocido : ClaseDe(elemento.Expression);
+        }
+        var funcion = e as FunctionCall;
+        if (funcion == null || funcion.CallTarget != null) return Clase.Desconocido;
+        string nombre = funcion.FunctionName.Value;
+        if (FuncionesEnteras.Contains(nombre)) return Clase.Entero;
+        if (nombre.Equals("ROUND", StringComparison.OrdinalIgnoreCase) && funcion.Parameters.Count >= 2)
+        {
+            var decimales = Desenvuelta(funcion.Parameters[1]) as IntegerLiteral;
+            return decimales != null && decimales.Value.Trim('0') == "" ? Clase.Entero : ClaseDe(funcion.Parameters[0]);
+        }
+        if (nombre.Equals("ISNULL", StringComparison.OrdinalIgnoreCase)) return Juntas(funcion.Parameters);
+        if (FuncionesQueConservan.Contains(nombre) && funcion.Parameters.Count > 0) return ClaseDe(funcion.Parameters[0]);
+        return Clase.Desconocido;
+    }
+
+    private void Agregar(int linea, string elemento, string frase, string tipo)
+    {
+        Casos.Add(new Dictionary<string, object> { { "linea", linea }, { "elemento", elemento }, { "frase", frase }, { "tipoDato", tipo } });
+    }
+
+    private static string Escrito(TSqlFragment nodo)
+    {
+        var texto = new System.Text.StringBuilder();
+        for (int i = nodo.FirstTokenIndex; i <= nodo.LastTokenIndex; i++) texto.Append(nodo.ScriptTokenStream[i].Text);
+        return Regex.Replace(texto.ToString(), @"\s+", " ").Trim();
+    }
+
+    private static string NombreTipo(DataTypeReference tipo) { return Regex.Replace(Escrito(tipo), @"\s+", "").ToUpperInvariant(); }
+
+    private static bool PorNombreSeMarca(int tamanos, string nombre)
+    {
+        var clase = PorNombre(nombre);
+        return tamanos == 0 ? clase != Clase.Entero : tamanos == 1 && clase == Clase.Decimal;
+    }
+
+    private void Guardar(string variable, ScalarExpression valor, AssignmentKind tipo)
+    {
+        List<ScalarExpression> lista;
+        if (!valores.TryGetValue(variable, out lista)) valores[variable] = lista = new List<ScalarExpression>();
+        if (valor == null || tipo == AssignmentKind.DivideEquals) conOtrosValores.Add(variable);
+        else lista.Add(valor);
+    }
+
+    public override void Visit(DeclareVariableElement elemento)
+    {
+        string nombre = elemento.VariableName.Value;
+        if (!variables.ContainsKey(nombre))
+            variables[nombre] = new Declarado { Tipo = elemento.DataType, Linea = elemento.StartLine, EsParametro = elemento is ProcedureParameter };
+        if (elemento.Value != null) Guardar(nombre, elemento.Value, AssignmentKind.Equals);
+    }
+    public override void Visit(SetVariableStatement a) { if (a.Variable != null) Guardar(a.Variable.Name, a.Expression, a.AssignmentKind); }
+    public override void Visit(SelectSetVariable a) { if (a.Variable != null) Guardar(a.Variable.Name, a.Expression, a.AssignmentKind); }
+    public override void Visit(AssignmentSetClause a) { if (a.Variable != null) Guardar(a.Variable.Name, a.NewValue, a.AssignmentKind); }
+    public override void Visit(ExecuteParameter parametro)
+    {
+        var variable = parametro.ParameterValue as VariableReference;
+        if (parametro.IsOutput && variable != null) conOtrosValores.Add(variable.Name);
+    }
+    public override void Visit(FetchCursorStatement fetch) { foreach (var variable in fetch.IntoVariables) conOtrosValores.Add(variable.Name); }
+
+    public override void Visit(ColumnDefinitionBase columna)
+    {
+        if (columna.ColumnIdentifier == null) return;
+        var definicion = columna as ColumnDefinition;
+        if (definicion != null && definicion.IdentityOptions != null) return;
+        int tamanos = Tamanos(columna.DataType);
+        string nombre = columna.ColumnIdentifier.Value;
+        if (tamanos >= 0 && PorNombreSeMarca(tamanos, nombre))
+            Agregar(columna.StartLine, "la columna " + nombre, "que la columna " + nombre + " se define como", NombreTipo(columna.DataType));
+    }
+
+    public override void Visit(ScalarFunctionReturnType retorno)
+    {
+        int tamanos = Tamanos(retorno.DataType);
+        if (tamanos == 0) Agregar(retorno.StartLine, "el resultado de la función", "que la función devuelve", NombreTipo(retorno.DataType));
+    }
+
+    // CAST(n AS DECIMAL) / x: si no se sabe qué es n, suele ser un entero convertido para que la división dé decimales.
+    public override void Visit(BinaryExpression operacion)
+    {
+        if (operacion.BinaryExpressionType != BinaryExpressionType.Divide && operacion.BinaryExpressionType != BinaryExpressionType.Multiply) return;
+        enOperacion.Add(Desenvuelta(operacion.FirstExpression).StartOffset);
+        enOperacion.Add(Desenvuelta(operacion.SecondExpression).StartOffset);
+    }
+
+    private void Convierte(DataTypeReference tipo, ScalarExpression valor, TSqlFragment nodo)
+    {
+        if (Tamanos(tipo) >= 0) conversiones.Add(new Conversion { Tipo = tipo, Valor = valor, Nodo = nodo });
+    }
+    public override void Visit(CastCall c) { Convierte(c.DataType, c.Parameter, c); }
+    public override void Visit(ConvertCall c) { Convierte(c.DataType, c.Parameter, c); }
+    public override void Visit(TryCastCall c) { Convierte(c.DataType, c.Parameter, c); }
+    public override void Visit(TryConvertCall c) { Convierte(c.DataType, c.Parameter, c); }
+
+    private static readonly Regex DecimalEnXml = new Regex(@"^\s*(decimal|numeric|dec)\s*(\(\s*\d+\s*\))?\s*$", RegexOptions.IgnoreCase);
+
+    public override void Visit(FunctionCall funcion)
+    {
+        if (funcion.CallTarget == null || funcion.Parameters.Count != 2 || funcion.FunctionName.Value != "value") return;
+        var tipo = Desenvuelta(funcion.Parameters[1]) as StringLiteral;
+        var ruta = Desenvuelta(funcion.Parameters[0]) as StringLiteral;
+        var partes = tipo == null ? Match.Empty : DecimalEnXml.Match(tipo.Value);
+        if (!partes.Success || ruta == null) return;
+        // El último nombre de la ruta: (MontoCuota/text())[1] -> MontoCuota; @nSaldo -> nSaldo.
+        var nombres = Regex.Matches(ruta.Value.Replace("text()", ""), @"[\w]*\p{L}[\w]*");
+        string nombre = nombres.Count > 0 ? nombres[nombres.Count - 1].Value : "";
+        if (PorNombreSeMarca(partes.Groups[2].Success ? 1 : 0, nombre))
+            Agregar(funcion.StartLine, "el valor '" + ruta.Value + "' del XML", "que el valor '" + ruta.Value + "' del XML se lee como",
+                    Regex.Replace(tipo.Value, @"\s+", "").ToUpperInvariant());
+    }
+
+    /// Con todo el código leído: qué variables y conversiones pierden decimales.
+    public void Cerrar()
+    {
+        foreach (var par in variables)
+        {
+            int tamanos = Tamanos(par.Value.Tipo);
+            if (tamanos < 0 || tamanos > 1) continue;
+            List<ScalarExpression> lista;
+            if (!valores.TryGetValue(par.Key, out lista)) lista = new List<ScalarExpression>();
+            var clases = lista.Where(v => !(Desenvuelta(v) is NullLiteral)).Select(ClaseDe).ToList();
+            bool marcar = clases.Contains(Clase.Decimal) || PorNombreSeMarca(tamanos, par.Key);
+            // Una variable que solo recibe enteros (COUNT, DATEDIFF, un INT) no pierde nada, salvo que el nombre diga monto.
+            if (marcar && !clases.Contains(Clase.Decimal) && PorNombre(par.Key) == Clase.Desconocido && !par.Value.EsParametro
+                && clases.Count > 0 && clases.All(c => c == Clase.Entero) && !conOtrosValores.Contains(par.Key)) marcar = false;
+            if (marcar) Agregar(par.Value.Linea, par.Key, "que " + par.Key + " se declara como", NombreTipo(par.Value.Tipo));
+        }
+        foreach (var conversion in conversiones)
+        {
+            int tamanos = Tamanos(conversion.Tipo);
+            if (tamanos > 1) continue;
+            var clase = ClaseDe(conversion.Valor);
+            if (clase == Clase.Entero || (clase == Clase.Desconocido && (tamanos == 1 || enOperacion.Contains(conversion.Nodo.StartOffset)))) continue;
+            string escrito = Escrito(conversion.Nodo);
+            Agregar(conversion.Nodo.StartLine, escrito, "la conversión " + escrito, "");
+        }
+    }
+}
+
+// Qué valores recibe cada variable (DECLARE, SET, SELECT) y cuáles llegan por otro lado (OUTPUT, FETCH, parámetro).
+public class GenesisValoresDeVariables : TSqlFragmentVisitor
+{
+    public readonly Dictionary<string, List<ScalarExpression>> Valores = new Dictionary<string, List<ScalarExpression>>(StringComparer.OrdinalIgnoreCase);
+    public readonly HashSet<string> DeAfuera = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private void Guardar(string variable, ScalarExpression valor)
+    {
+        List<ScalarExpression> lista;
+        if (!Valores.TryGetValue(variable, out lista)) Valores[variable] = lista = new List<ScalarExpression>();
+        if (valor == null) DeAfuera.Add(variable); else lista.Add(valor);
+    }
+    public override void Visit(DeclareVariableElement d)
+    {
+        if (d is ProcedureParameter) DeAfuera.Add(d.VariableName.Value);
+        if (d.Value != null) Guardar(d.VariableName.Value, d.Value);
+    }
+    public override void Visit(SetVariableStatement a) { if (a.Variable != null) Guardar(a.Variable.Name, a.AssignmentKind == AssignmentKind.Equals ? a.Expression : null); }
+    public override void Visit(SelectSetVariable a) { if (a.Variable != null) Guardar(a.Variable.Name, a.AssignmentKind == AssignmentKind.Equals ? a.Expression : null); }
+    public override void Visit(AssignmentSetClause a) { if (a.Variable != null) DeAfuera.Add(a.Variable.Name); }
+    public override void Visit(ExecuteParameter p) { var v = p.ParameterValue as VariableReference; if (p.IsOutput && v != null) DeAfuera.Add(v.Name); }
+    public override void Visit(FetchCursorStatement f) { foreach (var v in f.IntoVariables) DeAfuera.Add(v.Name); }
 }
 
 public class GenesisVisitante : TSqlFragmentVisitor
@@ -979,9 +1299,17 @@ public class GenesisVisitante : TSqlFragmentVisitor
         // CREATE UNIQUE INDEX sobre una temporal, aunque esté después del INSERT (usuaria, 8 dic., PRB05 Sel_Resumen).
         lote.Accept(new GenesisBuscaIndicesUnicos(clavesUnicas));
 
+        valoresDeVariables = new GenesisValoresDeVariables();
+        lote.Accept(valoresDeVariables);
         RevisarLista(lote.Statements);
         base.ExplicitVisit(lote);
         CerrarBloque();
+        var decimales = new GenesisDecimales();
+        lote.Accept(decimales);
+        decimales.Cerrar();
+        foreach (var caso in decimales.Casos)
+            Agregar("DECIMAL_SIN_DECIMALES", (int)caso["linea"], "elemento", caso["elemento"], "frase", caso["frase"],
+                    "tipoDato", caso["tipoDato"]);
     }
 
     private void CerrarBloque()
@@ -1080,16 +1408,112 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private readonly Dictionary<string, Dictionary<string, GenesisDeclaracion>> columnasDeVariablesTabla =
         new Dictionary<string, Dictionary<string, GenesisDeclaracion>>(StringComparer.OrdinalIgnoreCase);
 
-    // Columnas de la variable tabla si es el único origen del FROM (SELECT … FROM @T [alias]).
-    private Dictionary<string, GenesisDeclaracion> ColumnasDeVariableTabla(QuerySpecification consulta)
+    // Columnas de texto de cada temporal (CREATE TABLE #T, ALTER TABLE #T ADD), para «Dato cortado» (usuaria, 11 dic.,
+    // PRB10 PA_BienesAsegurados_Ins_Bienes: #T.cUsuario VARCHAR(10) en @cUser VARCHAR(4)). Si la temporal se crea más de una
+    // vez, queda el tamaño más chico: solo se marca lo que es seguro en todas.
+    private void AnotarColumnasDeTemporal(string tabla, TableDefinition definicion)
     {
-        if (consulta == null || consulta.FromClause == null || consulta.FromClause.TableReferences.Count != 1) return null;
-        var tabla = consulta.FromClause.TableReferences[0] as VariableTableReference;
+        if (definicion == null || tabla == null || !tabla.StartsWith("#")) return;
         Dictionary<string, GenesisDeclaracion> columnas;
-        if (tabla == null || tabla.Variable == null || !columnasDeVariablesTabla.TryGetValue(tabla.Variable.Name, out columnas))
-            return null;
-        return columnas;
+        if (!columnasDeVariablesTabla.TryGetValue(tabla, out columnas))
+            columnasDeVariablesTabla[tabla] = columnas = new Dictionary<string, GenesisDeclaracion>(StringComparer.OrdinalIgnoreCase);
+        foreach (var columna in definicion.ColumnDefinitions)
+        {
+            if (columna.ColumnIdentifier == null || columna.DataType == null) continue;
+            string nombre = columna.ColumnIdentifier.Value;
+            var tipo = new GenesisDeclaracion { Nombre = "la columna " + nombre + " de " + tabla };
+            TipoDe(columna.DataType, tipo);
+            GenesisDeclaracion previa;
+            if (columnas.TryGetValue(nombre, out previa) && TiposTexto.Contains(previa.Familia)
+                && (!TiposTexto.Contains(tipo.Familia) || tipo.Largo == -1 || (previa.Largo != -1 && previa.Largo <= tipo.Largo))) continue;
+            columnas[nombre] = tipo;
+        }
     }
+
+    public override void Visit(AlterTableAddTableElementStatement alter)
+    {
+        AnotarColumnasDeTemporal(Nombre(alter.SchemaObjectName), alter.Definition);
+    }
+
+    // ALTER TABLE #T ALTER COLUMN c VARCHAR(4): el tamaño nuevo reemplaza al anterior.
+    public override void Visit(AlterTableAlterColumnStatement alter)
+    {
+        string tabla = Nombre(alter.SchemaObjectName);
+        Dictionary<string, GenesisDeclaracion> columnas;
+        if (alter.DataType == null || alter.ColumnIdentifier == null || !columnasDeVariablesTabla.TryGetValue(tabla, out columnas)) return;
+        var tipo = new GenesisDeclaracion { Nombre = "la columna " + alter.ColumnIdentifier.Value + " de " + tabla };
+        TipoDe(alter.DataType, tipo);
+        columnas[alter.ColumnIdentifier.Value] = tipo;
+    }
+
+    // Columna de una temporal o variable tabla del FROM, también con JOIN: por su alias o, sin alias, si una sola la tiene
+    // (con dos, SQL Server daría error de columna ambigua).
+    private GenesisDeclaracion ColumnaDeTemporal(QuerySpecification consulta, ColumnReferenceExpression columna)
+    {
+        if (consulta == null || consulta.FromClause == null || columna.MultiPartIdentifier == null) return null;
+        var partes = columna.MultiPartIdentifier.Identifiers;
+        var mapa = MapaDelFrom(consulta.FromClause);
+        IEnumerable<string> tablas = mapa.Values.Distinct(StringComparer.OrdinalIgnoreCase);
+        if (partes.Count >= 2)
+        {
+            string tabla;
+            if (!mapa.TryGetValue(partes[partes.Count - 2].Value, out tabla)) return null;
+            tablas = new[] { tabla };
+        }
+        GenesisDeclaracion encontrada = null;
+        foreach (var tabla in tablas)
+        {
+            Dictionary<string, GenesisDeclaracion> columnas;
+            GenesisDeclaracion tipo;
+            if (tabla == null || !columnasDeVariablesTabla.TryGetValue(tabla, out columnas) || !columnas.TryGetValue(partes.Last().Value, out tipo)) continue;
+            if (encontrada != null) return null;
+            encontrada = tipo;
+        }
+        return encontrada;
+    }
+
+    // Funciones que no cambian el largo del dato: ISNULL(c, ''), MAX(c), UPPER(c), LTRIM(RTRIM(c)), COALESCE(c, '').
+    private static readonly HashSet<string> ConservanElLargo = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "ISNULL", "MAX", "MIN", "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM" };
+    private static ScalarExpression SinFuncionesDeLargo(ScalarExpression valor)
+    {
+        while (true)
+        {
+            valor = SinParentesis(valor);
+            var funcion = valor as FunctionCall;
+            var coalesce = valor as CoalesceExpression;
+            if (funcion != null && funcion.CallTarget == null && funcion.Parameters.Count > 0 && ConservanElLargo.Contains(funcion.FunctionName.Value))
+                valor = funcion.Parameters[0];
+            else if (coalesce != null && coalesce.Expressions.Count > 0) valor = coalesce.Expressions[0];
+            else return valor;
+        }
+    }
+
+    // DECLARE cur CURSOR FOR SELECT c FROM #T … FETCH NEXT FROM cur INTO @v: cada columna va a su variable.
+    private readonly Dictionary<string, QuerySpecification> consultasDeCursores = new Dictionary<string, QuerySpecification>(StringComparer.OrdinalIgnoreCase);
+    public override void Visit(DeclareCursorStatement cursor)
+    {
+        if (cursor.Name == null || cursor.CursorDefinition == null || cursor.CursorDefinition.Select == null) return;
+        consultasDeCursores[cursor.Name.Value] = cursor.CursorDefinition.Select.QueryExpression as QuerySpecification;
+    }
+
+    private void RevisarFetch(FetchCursorStatement fetch)
+    {
+        QuerySpecification consulta;
+        if (fetch.Cursor == null || fetch.Cursor.Name == null || fetch.Cursor.Name.Identifier == null
+            || !consultasDeCursores.TryGetValue(fetch.Cursor.Name.Identifier.Value, out consulta) || consulta == null
+            || consulta.SelectElements.Count != fetch.IntoVariables.Count) return;
+        for (int i = 0; i < fetch.IntoVariables.Count; i++)
+        {
+            var elemento = consulta.SelectElements[i] as SelectScalarExpression;
+            string variable = fetch.IntoVariables[i].Name;
+            // El mismo FETCH suele repetirse dentro del WHILE: un solo caso.
+            if (elemento != null && fetchRevisados.Add(fetch.Cursor.Name.Identifier.Value + "|" + i + "|" + variable))
+                RevisarDatoCortado(Declarada(variable, fetch.StartOffset), elemento.Expression, fetch.StartLine,
+                                   ColumnasDeOpenJson(consulta), consulta);
+        }
+    }
+    private readonly HashSet<string> fetchRevisados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     private void Asigna(VariableReference variable, TSqlFragment hasta, AssignmentKind tipo)
     {
@@ -1127,6 +1551,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
 
     public override void Visit(FetchCursorStatement fetch)
     {
+        RevisarFetch(fetch);
         foreach (var variable in fetch.IntoVariables) Asigna(variable, fetch, AssignmentKind.Equals);
     }
 
@@ -1250,22 +1675,22 @@ public class GenesisVisitante : TSqlFragmentVisitor
     }
 
     private void RevisarDatoCortado(GenesisDeclaracion destino, ScalarExpression valor, int linea,
-                                    Dictionary<string, GenesisDeclaracion> columnasJson)
+                                    Dictionary<string, GenesisDeclaracion> columnasJson, QuerySpecification deConsulta = null)
     {
         if (destino == null || destino.EsTabla || !TiposTexto.Contains(destino.Familia) || destino.Largo <= 0) return;
-        var origen = SinParentesis(valor);
+        var origen = SinFuncionesDeLargo(valor);
         // SET @v = (SELECT col FROM @T WHERE …): el dato es la columna de la variable tabla (usuaria, 7 dic.,
         // dbo.PA_IncidentesBCRP_Sel_TextoPlano: nConsEquivalente VARCHAR(4000) en @cCodigoTipoRol VARCHAR(3)).
         var subconsulta = origen as ScalarSubquery;
         if (subconsulta != null)
         {
             var consulta = subconsulta.QueryExpression as QuerySpecification;
-            var columnasTabla = ColumnasDeVariableTabla(consulta);
-            if (columnasTabla == null || consulta.SelectElements.Count != 1) return;
+            if (consulta == null || consulta.SelectElements.Count != 1) return;
             var elemento = consulta.SelectElements[0] as SelectScalarExpression;
             if (elemento == null) return;
-            origen = SinParentesis(elemento.Expression);
-            columnasJson = columnasTabla;
+            origen = SinFuncionesDeLargo(elemento.Expression);
+            columnasJson = ColumnasDeOpenJson(consulta);
+            deConsulta = consulta;
         }
         GenesisDeclaracion tipoOrigen = null;
         string nombre = null;
@@ -1280,6 +1705,11 @@ public class GenesisVisitante : TSqlFragmentVisitor
         if (columna != null && columnasJson != null && columna.MultiPartIdentifier != null
             && columnasJson.TryGetValue(columna.MultiPartIdentifier.Identifiers.Last().Value, out tipoOrigen))
             nombre = string.IsNullOrEmpty(tipoOrigen.Nombre) ? columna.MultiPartIdentifier.Identifiers.Last().Value : tipoOrigen.Nombre;
+        else if (columna != null)
+        {
+            tipoOrigen = ColumnaDeTemporal(deConsulta, columna);
+            if (tipoOrigen != null) nombre = tipoOrigen.Nombre;
+        }
         var funcion = origen as FunctionCall;
         if (funcion != null && funcion.CallTarget != null && funcion.Parameters.Count == 2
             && string.Equals(funcion.FunctionName.Value, "value", StringComparison.OrdinalIgnoreCase))
@@ -1409,6 +1839,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     {
         CreaTemporal(tabla.SchemaObjectName, tabla.StartLine);
         RevisarDefinicion(Nombre(tabla.SchemaObjectName), tabla.Definition);
+        AnotarColumnasDeTemporal(Nombre(tabla.SchemaObjectName), tabla.Definition);
     }
 
     private void RevisarDefinicion(string tabla, TableDefinition definicion)
@@ -1658,6 +2089,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         // subconsulta del SET) se ejecuta una vez por cada fila (pedido de la usuaria, 8 nov.).
         consultasConFrom.Push(true);
         actualizacionesAbiertas++;
+        RevisarJoinSinRelacion(actualizacion.FromClause, actualizacion.WhereClause);
         base.ExplicitVisit(actualizacion);
         actualizacionesAbiertas--;
         consultasConFrom.Pop();
@@ -1673,6 +2105,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
         tablasDelFrom.Push(mapa);
         opcionalesDelFrom.Push(opcionales);
         consultasConFrom.Push(false);
+        RevisarJoinSinRelacion(eliminacion.FromClause, eliminacion.WhereClause);
         base.ExplicitVisit(eliminacion);
         consultasConFrom.Pop();
         opcionalesDelFrom.Pop();
@@ -1682,11 +2115,11 @@ public class GenesisVisitante : TSqlFragmentVisitor
     public override void Visit(QuerySpecification consulta)
     {
         var elementos = consulta.SelectElements;
-        var columnasJson = ColumnasDeOpenJson(consulta) ?? ColumnasDeVariableTabla(consulta);
+        var columnasJson = ColumnasDeOpenJson(consulta);
         foreach (var asignacion in elementos.OfType<SelectSetVariable>())
             if (asignacion.AssignmentKind == AssignmentKind.Equals && asignacion.Variable != null)
                 RevisarDatoCortado(Declarada(asignacion.Variable.Name, asignacion.StartOffset), asignacion.Expression,
-                                   asignacion.StartLine, columnasJson);
+                                   asignacion.StartLine, columnasJson, consulta);
         bool soloAsignaciones = elementos.Count > 0 && elementos.All(e => e is SelectSetVariable);
         bool todoAgregado = elementos.Count > 0 && elementos.All(e => EsElementoAgregado(e));
 
@@ -1731,7 +2164,81 @@ public class GenesisVisitante : TSqlFragmentVisitor
             && consulta.FromClause.TableReferences.Any(r => r is QualifiedJoin) && !JoinSoloFiltraLoSeleccionado(consulta))
             Agregar("DISTINCT_CON_JOIN", consulta.StartLine);
 
+        RevisarJoinSinRelacion(consulta.FromClause, consulta.WhereClause);
         RevisarSubconsultasRepetidas(consulta);
+    }
+
+    // --- JOIN cuya condición no usa la tabla unida (usuaria, 10 dic., PRB10 PA_BienesServicios_Sel_BienesPorRubro:
+    // «INNER JOIN SiniestroDetalle D ON R.nCodigoBien = A.IdProducto»): cruza con todos los registros de D. No se marca
+    // si la tabla se relaciona en otro ON o en el WHERE, si alguna columna del ON va sin alias (no se sabe de quién es)
+    // ni «ON 1 = 1» (cruce a propósito).
+    private void RevisarJoinSinRelacion(FromClause from, WhereClause donde)
+    {
+        if (from == null) return;
+        var joins = new List<QualifiedJoin>();
+        foreach (var referencia in from.TableReferences) JuntarJoins(referencia, joins);
+        if (joins.Count == 0) return;
+        List<GenesisBuscaOrigenes> comparaciones = null;
+        foreach (var join in joins)
+        {
+            var unida = join.SecondTableReference as TableReferenceWithAlias;
+            if (unida == null || join.SearchCondition == null || DevuelveUnaFila(unida)) continue;
+            string nombre = null, mostrar = null;
+            if (unida is NamedTableReference)
+            {
+                var objeto = ((NamedTableReference)unida).SchemaObject;
+                mostrar = Nombre(objeto);
+                nombre = objeto.BaseIdentifier.Value;
+            }
+            else if (unida is VariableTableReference) mostrar = nombre = ((VariableTableReference)unida).Variable.Name;
+            else if (!(unida is QueryDerivedTable)) continue;
+            if (unida.Alias != null) nombre = unida.Alias.Value;
+            if (nombre == null) continue;
+
+            var enElOn = new GenesisBuscaOrigenes();
+            join.SearchCondition.Accept(enElOn);
+            if (enElOn.Tablas.Count == 0 || enElOn.Tablas.Contains("") || enElOn.Tablas.Contains(nombre)) continue;
+
+            if (comparaciones == null)
+            {
+                var buscador = new GenesisBuscaComparaciones();
+                from.Accept(buscador);
+                if (donde != null) donde.Accept(buscador);
+                comparaciones = new List<GenesisBuscaOrigenes>();
+                foreach (var comparacion in buscador.Encontradas)
+                {
+                    var origenes = new GenesisBuscaOrigenes();
+                    comparacion.Accept(origenes);
+                    comparaciones.Add(origenes);
+                }
+            }
+            if (SeRelaciona(nombre, comparaciones)) continue;
+            Agregar("JOIN_SIN_RELACION", unida.StartLine, "tabla", mostrar ?? nombre, "alias", nombre,
+                    "otra", enElOn.Tablas.First());
+        }
+    }
+
+    // D.nId = R.nId, nId = R.nId (sin alias, puede ser de D) o las dos con la misma variable (D.nId = @nId AND R.nId = @nId).
+    private static bool SeRelaciona(string nombre, List<GenesisBuscaOrigenes> comparaciones)
+    {
+        if (comparaciones.Any(c => (c.Tablas.Contains(nombre) || c.Tablas.Contains("")) && c.Tablas.Count > 1)) return true;
+        var suyas = new HashSet<string>(comparaciones.Where(c => c.Tablas.Contains(nombre)).SelectMany(c => c.Variables),
+                                        StringComparer.OrdinalIgnoreCase);
+        return comparaciones.Any(c => !c.Tablas.Contains(nombre) && c.Tablas.Count > 0 && c.Variables.Overlaps(suyas));
+    }
+
+    // (SELECT TOP 1 …) o (SELECT MAX(x) …) sin GROUP BY: una sola fila, el cruce no repite nada.
+    private static bool DevuelveUnaFila(TableReference referencia)
+    {
+        var derivada = referencia as QueryDerivedTable;
+        var consulta = derivada == null ? null : derivada.QueryExpression as QuerySpecification;
+        if (consulta == null) return false;
+        if (consulta.TopRowFilter != null) return true;
+        if (consulta.GroupByClause != null) return false;
+        if (consulta.FromClause == null) return true;
+        var agregado = new GenesisBuscaAgregado();
+        foreach (var elemento in consulta.SelectElements) elemento.Accept(agregado);
+        return agregado.Linea > 0;
     }
 
     private static bool EsElementoAgregado(SelectElement elemento)
@@ -2546,6 +3053,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
     {
         if (rango.TernaryExpressionType != BooleanTernaryExpressionType.Between) return;
         string familia = null;
+        bool porValidar = false;
         var variable = SinParentesis(rango.FirstExpression) as VariableReference;
         var columna = SinParentesis(rango.FirstExpression) as ColumnReferenceExpression;
         if (variable != null)
@@ -2558,19 +3066,160 @@ public class GenesisVisitante : TSqlFragmentVisitor
             Dictionary<string, string> tipos;
             string tabla = TablaDe(columna);
             if (tabla != null && columnasDeTablas.TryGetValue(tabla, out tipos)) tipos.TryGetValue(NombreColumna(columna), out familia);
+            if (familia == null)
+            {
+                bool hayOtras;
+                if (tabla == null) familia = TipoEnTemporalesDelFrom(columna, out hayOtras); else hayOtras = NoEsFisica(tabla);
+                porValidar = familia == null && !hayOtras && tablasDelFrom.Count > 0;
+            }
         }
-        if (familia == null || !TiposFecha.Contains(familia)) return;
         var fin = SinParentesis(rango.ThirdExpression);
-        var literal = fin as StringLiteral;
-        var hasta = fin as VariableReference;
-        bool soloFecha = literal != null && SoloFecha.IsMatch(literal.Value);
-        if (hasta != null)
+        if (familia != null ? !TiposFecha.Contains(familia) : !porValidar) return;
+        if (!EsFechaSinHora(fin, 0)) return;
+        if (porValidar && !PuedeGuardarHora(NombreColumna(columna), EsDeTipoFecha(fin))) return;
+        Agregar(porValidar ? "BETWEEN_FECHA_VALIDAR" : "BETWEEN_FECHA_SIN_HORA", rango.StartLine,
+                "expresion", Texto(rango.FirstExpression), "hasta", Texto(fin));
+    }
+
+    // Columna sin alias con varias tablas en el FROM: si una temporal creada aquí la tiene, ese es su tipo. «hayOtras»: hay
+    // una subconsulta, una CTE o una temporal cuyas columnas no se conocen, o el alias no está en el FROM (no se opina).
+    private string TipoEnTemporalesDelFrom(ColumnReferenceExpression columna, out bool hayOtras)
+    {
+        hayOtras = true;
+        if (tablasDelFrom.Count == 0 || columna.MultiPartIdentifier == null || columna.MultiPartIdentifier.Identifiers.Count > 1) return null;
+        hayOtras = tablasDelFrom.Peek().Count == 0;
+        foreach (var tabla in tablasDelFrom.Peek().Values)
         {
-            var declaracion = Declarada(hasta.Name, hasta.StartOffset);
-            soloFecha = declaracion != null && declaracion.Familia == "date";
+            Dictionary<string, string> tipos;
+            string tipo;
+            if (tabla != null && columnasDeTablas.TryGetValue(tabla, out tipos)) { if (tipos.TryGetValue(NombreColumna(columna), out tipo)) return tipo; }
+            else if (tabla == null || NoEsFisica(tabla)) hayOtras = true;
         }
-        if (soloFecha)
-            Agregar("BETWEEN_FECHA_SIN_HORA", rango.StartLine, "expresion", Texto(rango.FirstExpression), "hasta", Texto(fin));
+        return null;
+    }
+
+    private GenesisValoresDeVariables valoresDeVariables = new GenesisValoresDeVariables();
+    private static readonly Regex NombreDeFecha = new Regex(@"^dt?\p{Lu}|fec|date", RegexOptions.None);
+    private static readonly Regex NombreDeTextoONumero = new Regex(@"^[cn](\p{Lu}|fec)");
+    private static readonly Regex FechaDeNacimiento = new Regex(@"nacim|fecnac|cumple", RegexOptions.IgnoreCase);
+
+    // cFecha y nFecha (texto o número AAAAMMDD) no guardan hora; una fecha de nacimiento tampoco. Si el límite es un texto
+    // ('20261031'), la columna debe llamarse como una fecha: cPeriodo o Codigo BETWEEN '20260101' AND … no son fechas.
+    private static bool PuedeGuardarHora(string columna, bool limiteDeTipoFecha)
+    {
+        if (NombreDeTextoONumero.IsMatch(columna) || FechaDeNacimiento.IsMatch(columna)) return false;
+        return limiteDeTipoFecha || NombreDeFecha.IsMatch(columna) || columna.StartsWith("fec", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // El límite es de un tipo de fecha (y no un texto): la columna comparada es una fecha.
+    private bool EsDeTipoFecha(ScalarExpression expresion)
+    {
+        var e = SinParentesis(expresion);
+        var variable = e as VariableReference;
+        if (variable != null)
+        {
+            var declaracion = Declarada(variable.Name, variable.StartOffset);
+            return declaracion != null && (declaracion.Familia == "date" || TiposFecha.Contains(declaracion.Familia));
+        }
+        var destino = DestinoDeConversion(e);
+        if (destino != null) return !TiposTexto.Contains(destino.SqlDataTypeOption.ToString().ToLowerInvariant());
+        return !(e is StringLiteral);
+    }
+
+    private static SqlDataTypeReference DestinoDeConversion(ScalarExpression e)
+    {
+        if (e is CastCall) return ((CastCall)e).DataType as SqlDataTypeReference;
+        if (e is ConvertCall) return ((ConvertCall)e).DataType as SqlDataTypeReference;
+        if (e is TryCastCall) return ((TryCastCall)e).DataType as SqlDataTypeReference;
+        if (e is TryConvertCall) return ((TryConvertCall)e).DataType as SqlDataTypeReference;
+        return null;
+    }
+
+    private static ScalarExpression LoConvertido(ScalarExpression e)
+    {
+        if (e is CastCall) return ((CastCall)e).Parameter;
+        if (e is ConvertCall) return ((ConvertCall)e).Parameter;
+        if (e is TryCastCall) return ((TryCastCall)e).Parameter;
+        return ((TryConvertCall)e).Parameter;
+    }
+
+    /// El valor es seguro una fecha a las 00:00 que no se adelantó un día: '20261031', una variable DATE, CAST(x AS DATE),
+    /// EOMONTH(x), DATEADD(MONTH, 1, @dDate)… DATEADD(DAY, 1, @dFin) no: ya incluye el último día completo.
+    private bool EsFechaSinHora(ScalarExpression expresion, int nivel)
+    {
+        var e = SinParentesis(expresion);
+        if (e == null || nivel > 5) return false;
+        var literal = e as StringLiteral;
+        if (literal != null) return SoloFecha.IsMatch(literal.Value) || FechaAMedianoche.IsMatch(literal.Value);
+        var variable = e as VariableReference;
+        if (variable != null)
+        {
+            var declaracion = Declarada(variable.Name, variable.StartOffset);
+            if (declaracion == null || declaracion.EsTabla) return false;
+            List<ScalarExpression> valores;
+            if (!valoresDeVariables.Valores.TryGetValue(variable.Name, out valores)) valores = new List<ScalarExpression>();
+            valores = valores.Where(v => !(SinParentesis(v) is NullLiteral)).ToList();
+            if (valores.Any(v => SeAdelantaUnDia(v, 0))) return false;
+            if (declaracion.Familia == "date") return true;
+            // VARCHAR(8) '20261031' o VARCHAR(10) '2026-10-31': no cabe la hora.
+            if (TiposTexto.Contains(declaracion.Familia)) return declaracion.Largo == 8 || declaracion.Largo == 10;
+            // DATETIME que en todo el procedimiento solo recibe fechas sin hora.
+            return TiposFecha.Contains(declaracion.Familia) && valores.Count > 0 && !valoresDeVariables.DeAfuera.Contains(variable.Name)
+                && valores.All(v => EsFechaSinHora(v, nivel + 1));
+        }
+        var destino = DestinoDeConversion(e);
+        if (destino != null)
+        {
+            string familia = destino.SqlDataTypeOption.ToString().ToLowerInvariant();
+            var interno = SinParentesis(LoConvertido(e));
+            if (familia == "date") return !SeAdelantaUnDia(interno, 0);
+            if (TiposFecha.Contains(familia)) return EsFechaSinHora(interno, nivel + 1);
+            if (!TiposTexto.Contains(familia) || destino.Parameters.Count == 0) return false;
+            // CONVERT(VARCHAR(8), @d, 112), CONVERT(CHAR(10), @d, 120): solo la fecha.
+            var conversion = e as ConvertCall;
+            var estilo = conversion == null ? null : SinParentesis(conversion.Style) as IntegerLiteral;
+            string largo = destino.Parameters[0].Value;
+            return estilo != null && !SeAdelantaUnDia(interno, 0)
+                && ((largo == "8" && estilo.Value == "112") || (largo == "10" && new[] { "23", "101", "103", "111", "112", "120", "121", "126" }.Contains(estilo.Value)));
+        }
+        var coalesce = e as CoalesceExpression;
+        if (coalesce != null) return coalesce.Expressions.All(x => EsFechaSinHora(x, nivel + 1));
+        var iif = e as IIfCall;
+        if (iif != null) return EsFechaSinHora(iif.ThenExpression, nivel + 1) && EsFechaSinHora(iif.ElseExpression, nivel + 1);
+        var funcion = e as FunctionCall;
+        if (funcion == null || funcion.CallTarget != null) return false;
+        string nombre = funcion.FunctionName.Value.ToUpperInvariant();
+        if (nombre == "EOMONTH" || nombre == "DATEFROMPARTS") return true;
+        if (nombre == "ISNULL") return funcion.Parameters.Count == 2 && funcion.Parameters.All(x => EsFechaSinHora(x, nivel + 1));
+        if (nombre != "DATEADD" || funcion.Parameters.Count != 3 || SeAdelantaUnDia(funcion, 0)) return false;
+        return EsParteDeDias(funcion.Parameters[0]) && EsFechaSinHora(funcion.Parameters[2], nivel + 1);
+    }
+
+    private static readonly Regex FechaAMedianoche = new Regex(@"^\s*\d{4}-?\d{2}-?\d{2}[ T]00:00(:00(\.0+)?)?\s*$");
+    private static readonly HashSet<string> PartesDeDias = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "DAY", "DD", "D", "DAYOFYEAR", "DY", "Y", "WEEK", "WK", "WW", "WEEKDAY", "DW", "MONTH", "MM", "M", "QUARTER", "QQ", "Q", "YEAR", "YY", "YYYY" };
+
+    private static bool EsParteDeDias(ScalarExpression parte)
+    {
+        return PartesDeDias.Contains(Texto(parte).Trim());
+    }
+
+    // DATEADD(DAY, 1, x), también dentro de un CAST o de otro DATEADD: el límite ya es el día siguiente. Con una variable
+    // (DATEADD(DAY, @nDias, x)) no se sabe: tampoco se marca.
+    private bool SeAdelantaUnDia(ScalarExpression expresion, int nivel)
+    {
+        var e = SinParentesis(expresion);
+        if (e == null || nivel > 5) return false;
+        if (DestinoDeConversion(e) != null) return SeAdelantaUnDia(LoConvertido(e), nivel + 1);
+        var suma = e as BinaryExpression;
+        if (suma != null) return suma.BinaryExpressionType == BinaryExpressionType.Add;
+        var funcion = e as FunctionCall;
+        if (funcion == null || !string.Equals(funcion.FunctionName.Value, "DATEADD", StringComparison.OrdinalIgnoreCase) || funcion.Parameters.Count != 3) return false;
+        bool dias = new[] { "DAY", "DD", "D" }.Contains(Texto(funcion.Parameters[0]).Trim().ToUpperInvariant());
+        var cantidad = SinParentesis(funcion.Parameters[1]);
+        bool negativa = cantidad is UnaryExpression && ((UnaryExpression)cantidad).UnaryExpressionType == UnaryExpressionType.Negative;
+        bool cero = cantidad is IntegerLiteral && ((IntegerLiteral)cantidad).Value.Trim('0') == "";
+        return (dias && !negativa && !cero) || SeAdelantaUnDia(funcion.Parameters[2], nivel + 1);
     }
 
     // --- Variables de sistema y división ----------------------------------------------------------------

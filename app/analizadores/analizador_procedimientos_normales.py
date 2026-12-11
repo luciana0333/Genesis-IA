@@ -318,6 +318,26 @@ def _tiene_nolock_despues(texto: str, posicion: int) -> bool:
     ))
 
 
+# Sugerencias de bloqueo que SQL Server rechaza junto con NOLOCK (probadas una por una en SQLEXPRESS: error 1047, o 650
+# con READPAST). NOWAIT sí se puede combinar.
+_BLOQUEOS_SIN_NOLOCK = frozenset(_HINTS_BLOQUEO) - {"NOWAIT"}
+
+
+def _tiene_bloqueo_despues(limpio: str, posicion: int) -> bool:
+    """
+    La tabla ya lleva UPDLOCK, HOLDLOCK u otra sugerencia de bloqueo: primero se pide retirarla (HINT_BLOQUEO_PROHIBIDO,
+    alto) y, mientras esté, no se sugiere NOLOCK, ya que los dos juntos dan error. Al retirarla, la observación de
+    NOLOCK vuelve a salir (usuaria, 10 dic., PRB10 Logistica.PA_SiniestroCab_Ins_Siniestro).
+    """
+    pistas = re.match(
+        rf"(?:\s+(?:AS\s+)?(?!(?:{_NO_ALIAS})\b)[A-Za-z_@#][\w$#]*)?\s*(?:WITH\s*)?\(([^()]*)\)",
+        limpio[posicion:], re.IGNORECASE,
+    )
+    if not pistas:
+        return False
+    return any(nombre.upper() in _BLOQUEOS_SIN_NOLOCK for nombre in re.findall(r"[A-Za-z_]\w*", pistas.group(1)))
+
+
 # Palabras del nombre que indican una tabla de constantes o de productos.
 _PALABRAS_CONSTANTES = {"constante", "constantes"}
 # dbo.Producto en la Caja es la tabla de cuentas con su saldo (nSaldo), no un catálogo: se recomienda «evaluar» el
@@ -552,7 +572,7 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str, es_script: bool = Fa
             continue
         tabla = _limpiar_nombre(match.group(2))
         if (_es_temporal(tabla) or _tiene_nolock_despues(limpio, match.end()) or tabla.lower() in ctes
-                or _NO_SON_TABLAS_FISICAS.search(tabla)):
+                or _NO_SON_TABLAS_FISICAS.search(tabla) or _tiene_bloqueo_despues(limpio, match.end())):
             continue
         # La tabla que se modifica (UPDATE/DELETE ... FROM) no lleva NOLOCK: se mira el UPDATE o DELETE
         # de esta misma sentencia, aunque el código no use «;».
@@ -2183,7 +2203,7 @@ def _validar_encabezado(texto: str, limpio: str) -> List[Hallazgo]:
 
 def _validar_alter_de_procedimiento_nuevo(texto: str, limpio: str) -> List[Hallazgo]:
     """ALTER en un procedimiento recién creado y sin cambios en su historial: podría ser un CREATE (usuaria, 30 nov.)."""
-    observado = alter_de_un_procedimiento_nuevo(texto, limpio)
+    observado = alter_de_un_procedimiento_nuevo(texto, limpio, siempre=True)
     if not observado:
         return []
     posicion, mensaje = observado
@@ -2229,12 +2249,31 @@ _VECES_MAXIMAS_MISMA_TABLA = 3
 _VALOR_FIJO = r"(-?\d+(?:\.\d+)?|N?'[^']*')"
 
 
-def _es_catalogo(texto: str, limpio: str, inicio: int, fin: int, alias: List[str]) -> bool:
-    """¿Cada JOIN a la misma tabla filtra la misma columna con un valor fijo distinto? Es un catálogo (Constante):
-    cada JOIN trae una descripción diferente (estado, tipo de cuenta, tasa, canal) y no hay resultado que reutilizar
-    (usuaria, 7 dic., dbo.Pa_CapGetDatosCuentaCTS: #CONSTANTE T, T1, T2, T3 con nConsCod 2001, 1008, 2002, 100322)."""
+# Una columna (M.nEstado) o una función de ella (ISNULL(M.nCanal, 0)): con qué se une el catálogo.
+_LADO_DE_UNION = r"((?:[A-Za-z_]\w*\s*\([^()]*\)|[\w@#$\[\]]+(?:\s*\.\s*[\w$#\[\]]+)*))"
+_CATALOGO_DISTINTO, _CATALOGO_POR_VALIDAR = "distinto", "validar"
+
+
+def _se_une_con(tramo: str, alias: str) -> frozenset:
+    """Con qué columnas (o expresiones) se iguala el alias: «f.nConsValor = c.nMonedaDeducible» -> {c.nmonedadeducible}.
+    Los valores fijos no cuentan."""
+    uno = re.escape(alias)
+    encontrados = re.findall(rf"(?<![\w@#$.]){uno}\s*\.\s*\[?\w+\]?\s*=\s*{_LADO_DE_UNION}", tramo, re.IGNORECASE)
+    encontrados += re.findall(rf"(?<![\w@#$.]){_LADO_DE_UNION}\s*=\s*{uno}\s*\.\s*\[?\w+\]?(?![\w$#])", tramo, re.IGNORECASE)
+    normales = {re.sub(r"[\s\[\]]", "", lado).lower() for lado in encontrados}
+    return frozenset(lado for lado in normales if re.search(r"[a-z_@]", lado))
+
+
+def _tipo_de_catalogo(texto: str, limpio: str, inicio: int, fin: int, alias: List[str]) -> str:
+    """¿Cada JOIN a la misma tabla filtra la misma columna con un valor fijo? Es un catálogo (Constante): cada JOIN
+    trae una descripción diferente (estado, tipo de cuenta, tasa, canal).
+    - «distinto»: cada JOIN con su propio código; no hay resultado que reutilizar (usuaria, 7 dic.,
+      dbo.Pa_CapGetDatosCuentaCTS: #CONSTANTE T, T1, T2, T3 con nConsCod 2001, 1008, 2002, 100322).
+    - «validar»: algún código se repite, pero por otra columna (moneda del monto y moneda del deducible, las dos con
+      nConsCod 8): se pide validar si se pueden unificar (usuaria, 10 dic., PA_SiniestroCab_Sel_Siniestros).
+    - vacío: no es un catálogo (la misma condición repetida, o a un JOIN le falta el valor fijo)."""
     if not alias or any(not a for a in alias) or len({a.lower() for a in alias}) != len(alias):
-        return False
+        return ""
     tramo = limpio[inicio:fin]
     filtros: List[Dict[str, str]] = []
     for nombre in alias:
@@ -2251,15 +2290,23 @@ def _es_catalogo(texto: str, limpio: str, inicio: int, fin: int, alias: List[str
                 propios[columna.lower()] = texto[inicio + valor[0]:inicio + valor[1]].strip()
         filtros.append(propios)
     comunes = set.intersection(*(set(f) for f in filtros))
-    return any(len({f[columna] for f in filtros}) == len(filtros) for columna in comunes)
+    if any(len({f[columna] for f in filtros}) == len(filtros) for columna in comunes):
+        return _CATALOGO_DISTINTO
+    uniones = [_se_une_con(tramo, nombre) for nombre in alias]
+    if comunes and all(uniones) and any(
+            len({(f[columna], union) for f, union in zip(filtros, uniones)}) == len(filtros) for columna in comunes):
+        return _CATALOGO_POR_VALIDAR
+    return ""
 
 
 def _validar_tabla_repetida(texto: str, limpio: str) -> List[Hallazgo]:
     """Una misma tabla unida con más de 3 JOIN dentro de una misma consulta (el FROM no se cuenta).
 
-    Todas las tablas van en una sola observación, una viñeta por tabla (texto de la usuaria, 7 nov.).
+    Todas las tablas van en una sola observación, una viñeta por tabla (texto de la usuaria, 7 nov.). Los catálogos
+    con un código repetido van aparte, para validar (usuaria, 10 dic.).
     """
     casos: List[Tuple[int, str, List[int], int]] = []  # (posición del 1.er JOIN, tabla, líneas, cuántos JOIN)
+    catalogos: List[Tuple[int, str, List[int], int]] = []
     cortes = [m.start() for m in _INICIO_SENTENCIA.finditer(limpio)]
     # Un SELECT al inicio de línea y fuera de paréntesis también es una consulta
     # nueva (procedimientos sin ";"); dentro de paréntesis es una subconsulta.
@@ -2283,28 +2330,58 @@ def _validar_tabla_repetida(texto: str, limpio: str) -> List[Hallazgo]:
         for clave, posiciones in accesos.items():
             if len(posiciones) <= _VECES_MAXIMAS_MISMA_TABLA:
                 continue
-            if _es_catalogo(texto, limpio, inicio, fin, alias_de[clave]):
+            tipo = _tipo_de_catalogo(texto, limpio, inicio, fin, alias_de[clave])
+            if tipo == _CATALOGO_DISTINTO:
                 continue  # cada JOIN busca otra fila del catálogo (usuaria, 7 dic.)
-            casos.append((posiciones[0], nombres[clave], sorted({_linea(texto, pos) for pos in posiciones}),
-                          len(posiciones)))
-    if not casos:
-        return []
+            destino = catalogos if tipo == _CATALOGO_POR_VALIDAR else casos
+            destino.append((posiciones[0], nombres[clave], sorted({_linea(texto, pos) for pos in posiciones}),
+                            len(posiciones)))
+    hallazgos = []
+    if casos:
+        hallazgos.append(_hallazgo_tabla_repetida(texto, casos))
+    if catalogos:
+        hallazgos.append(_hallazgo_catalogo_repetido(texto, catalogos))
+    return hallazgos
+
+
+def _con_grupos_por_tabla(hallazgo: Hallazgo, casos: List[Tuple[int, str, List[int], int]]) -> Hallazgo:
+    """«Ver en el código» recorre tabla por tabla, en el orden de las viñetas (barra «Tabla 1 de 4: …»)."""
+    hallazgo.grupos = [{"nombre": tabla, "lineas": numeros} for _, tabla, numeros, _ in casos]
+    hallazgo.lineas = [n for grupo in hallazgo.grupos for n in grupo["lineas"]]
+    return hallazgo
+
+
+def _hallazgo_catalogo_repetido(texto: str, casos: List[Tuple[int, str, List[int], int]]) -> Hallazgo:
+    """Idea de la usuaria (10 dic.): no quitarla, pedir que se valide si se pueden unificar o reducir los JOIN."""
+    casos.sort()
+    if len(casos) == 1:
+        _, tabla, _, cantidad = casos[0]
+        mensaje = (f"Se identificaron {cantidad} JOIN sobre la tabla '{tabla}' que, si bien obtienen datos distintos, "
+                   f"consultan la misma tabla.")
+    else:
+        vinetas = "; ".join(f"'{tabla}' se utiliza en {cantidad} JOIN" for _, tabla, _, cantidad in casos)
+        mensaje = (f"Se identificaron varios JOIN que, si bien obtienen datos distintos, consultan la misma tabla: "
+                   f"{vinetas}.")
+    return _con_grupos_por_tabla(_hallazgo(
+        texto, casos[0][0], "TABLA_REPETIDA_VALIDAR",
+        f"{mensaje} Se recomienda validar si es posible unificarlos o reducir la cantidad de JOIN, ya que cada uno es "
+        f"un acceso adicional a la tabla.",
+    ), casos)
+
+
+def _hallazgo_tabla_repetida(texto: str, casos: List[Tuple[int, str, List[int], int]]) -> Hallazgo:
     casos.sort()
     vinetas = []
     for _, tabla, numeros, cantidad in casos:
         # Sin las líneas en el texto: van arriba de la tarjeta (usuaria, 21 nov.).
         vinetas.append(f"'{tabla}' se utiliza en {cantidad} JOIN")
     sujeto = "las siguientes tablas" if len(casos) > 1 else "la siguiente tabla"
-    hallazgo = _hallazgo(
+    return _con_grupos_por_tabla(_hallazgo(
         texto, casos[0][0], "TABLA_REPETIDA_EN_CONSULTA",
         f"Se identificó el uso repetido de {sujeto} en los JOIN: {'; '.join(vinetas)}. Se recomienda evitar los "
         f"JOIN repetidos sobre una misma tabla y evaluar la reutilización de sus resultados, para reducir accesos "
         f"innecesarios y mejorar el rendimiento de la consulta.",
-    )
-    # «Ver en el código» recorre tabla por tabla, en el orden de las viñetas (barra «Tabla 1 de 4: …»).
-    hallazgo.grupos = [{"nombre": tabla, "lineas": numeros} for _, tabla, numeros, _ in casos]
-    hallazgo.lineas = [n for grupo in hallazgo.grupos for n in grupo["lineas"]]
-    return [hallazgo]
+    ), casos)
 
 
 def _fin_de_sentencia(limpio: str, inicio: int) -> int:

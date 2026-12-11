@@ -68,13 +68,25 @@ class FirmaSolaEnDiccionario(unittest.TestCase):
                   "CREATE PROCEDURE dbo.PA_C\n(\n\t@d INT\n)\n")
         self.assertEqual([h.linea for h in _sintaxis("procedimiento", firmas)], [8])
 
-    def test_procedimiento_completo_queda_igual(self):
-        sql = "CREATE PROCEDURE dbo.PA_X @a INT\nAS\nBEGIN\nSELECT @a\nEND"
-        self.assertEqual(_partes_a_validar("procedimiento", sql), [(sql, sql, None)])
-        self.assertEqual(_sintaxis("procedimiento", sql), [])
+    def test_lo_que_sigue_a_los_parametros_se_ignora(self):
+        """Usuaria, 11 dic.: solo importan el procedimiento y sus parámetros; lo que sigue se ignora."""
+        firma = "CREATE PROCEDURE dbo.PA_X\n(\n\t@a INT,\n\t@b AS VARCHAR(10)\n)"
+        for resto in ("", "\nAS", "\nAS\nBEGIN", "\nAS\nBEGIN\n\tSELECT @a, FROM", "\nAS\nBEGIN\nSELECT @a\nEND",
+                      "\nWITH EXECUTE AS OWNER\nAS\nBEGIN TRY", "\nGO", "\nAS\nGO", "\nGO\nSET ANSI_NULLS ON\nGO"):
+            for veces in (1, 3):
+                with self.subTest(resto=resto, veces=veces):
+                    self.assertEqual(_sintaxis("procedimiento", "\n".join([firma + resto] * veces)), [])
+        for funcion in ("CREATE FUNCTION dbo.F (@a INT) RETURNS INT BEGIN RETURN 1", "CREATE FUNCTION dbo.F (@a INT) RETURNS INT AS",
+                        "CREATE FUNCTION dbo.F (@a INT) RETURNS TABLE RETURN (SELECT",
+                        "CREATE FUNCTION dbo.F (@a INT) RETURNS @t TABLE (c INT) AS BEGIN INSERT"):
+            with self.subTest(funcion):
+                self.assertEqual(_sintaxis("funcion", funcion), [])
 
-    def test_procedimiento_completo_con_error_se_sigue_marcando(self):
-        self.assertTrue(_sintaxis("procedimiento", "CREATE PROCEDURE dbo.PA_X @a INT\nAS\nBEGIN\nSELECT @a\n"))
+    def test_errores_de_la_firma_con_as_se_marcan_en_su_linea(self):
+        buena = "CREATE PROCEDURE dbo.PA_A\n(\n\t@a INT\n)\nAS\n"
+        mala = "ALTER PROCEDURE dbo.PA_B\n(\n\t@b INT\n\t@c INT\n)\nAS\n"
+        self.assertEqual([h.linea for h in _sintaxis("procedimiento", buena + mala + buena)], [9])
+        self.assertTrue(_sintaxis("procedimiento", "CREATE PROCEDURE dbo.PA_A\n(\n\t@a INT,\n\t@b INT\nAS\nBEGIN\nSELECT 1\nEND"))
 
     def test_otros_modulos_no_cambian(self):
         self.assertTrue(_sintaxis("procedimiento_normal", FIRMA_REAL))

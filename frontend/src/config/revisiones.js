@@ -15,10 +15,10 @@ import {
   DICCIONARIO_FUNCION,
   DICCIONARIO_PROCEDIMIENTO,
   DICCIONARIO_TABLA,
+  FIRMA_FUNCION,
+  FIRMA_PROCEDIMIENTO,
   INDICES_TABLA,
-  SQL_FUNCION,
   SQL_NORMAL,
-  SQL_PROCEDIMIENTO,
   SQL_REPORTE,
   SQL_TABLA,
 } from './ejemplos';
@@ -47,13 +47,13 @@ export const REVISIONES = {
     etiquetaObjeto: NOMBRE_PROCEDIMIENTO,
     sql: {
       etiqueta: 'SQL del procedimiento',
-      ayuda: 'Pega aquí el código del procedimiento almacenado.',
+      ayuda: 'Pega solo hasta el AS; no es necesario copiar todo el procedimiento.',
     },
     diccionario: {
       etiqueta: 'Código del diccionario de procedimiento',
       objetivo: 'el procedimiento y sus parámetros',
     },
-    ejemplo: { sql: SQL_PROCEDIMIENTO, diccionario: DICCIONARIO_PROCEDIMIENTO, nombre: 'CLICKTOPAY.PA_Cliente_Sel_PorId' },
+    ejemplo: { sql: FIRMA_PROCEDIMIENTO, diccionario: DICCIONARIO_PROCEDIMIENTO, nombre: 'CLICKTOPAY.PA_Cliente_Sel_PorId' },
   },
   // Diccionario de función: mismas reglas que el de procedimiento (usuaria, 11 nov.).
   funcion: {
@@ -62,13 +62,13 @@ export const REVISIONES = {
     etiquetaObjeto: 'Nombre de la función',
     sql: {
       etiqueta: 'SQL de la función',
-      ayuda: 'Pega aquí el CREATE o ALTER FUNCTION con sus parámetros.',
+      ayuda: 'Pega solo hasta el AS; no es necesario copiar toda la función.',
     },
     diccionario: {
       etiqueta: 'Código del diccionario de función',
       objetivo: 'la función y sus parámetros',
     },
-    ejemplo: { sql: SQL_FUNCION, diccionario: DICCIONARIO_FUNCION, nombre: 'CLICKTOPAY.FN_Cliente_Nombre' },
+    ejemplo: { sql: FIRMA_FUNCION, diccionario: DICCIONARIO_FUNCION, nombre: 'CLICKTOPAY.FN_Cliente_Nombre' },
   },
   reporte: {
     id: 'reporte',

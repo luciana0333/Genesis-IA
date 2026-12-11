@@ -37,9 +37,9 @@ END
 """
 
 
-def _observado(fecha="20/11/2026", cambio="", objeto="ALTER"):
+def _observado(fecha="20/11/2026", cambio="", objeto="ALTER", siempre=False):
     texto = ENCABEZADO.format(fecha=fecha, cambio=cambio, objeto=objeto)
-    return alter_de_un_procedimiento_nuevo(texto, quitar_comentarios(texto), hoy=HOY)
+    return alter_de_un_procedimiento_nuevo(texto, quitar_comentarios(texto), hoy=HOY, siempre=siempre)
 
 
 class AlterDeProcedimientoNuevoTest(unittest.TestCase):
@@ -61,6 +61,19 @@ class AlterDeProcedimientoNuevoTest(unittest.TestCase):
         self.assertIsNotNone(_observado(fecha="16/11/2026"))  # 14 días: todavía es reciente
         self.assertIsNone(_observado(fecha="15/11/2026"))  # 15 días
         self.assertIsNone(_observado(fecha="31/10/2026"))
+
+    def test_procedimientos_contrasta_siempre_el_encabezado(self):
+        # Usuaria, 11 dic., PRB10 Logistica.PA_RegistroEdifTerrIns_Sel_Detalle: creado el 31/07/2026, ALTER y sin cambios.
+        self.assertEqual(_observado(fecha="31/07/2026", siempre=True)[1], (
+            "Se observa que el encabezado indica que el procedimiento fue creado el 31/07/2026 y no registra cambios en su "
+            "historial, pero se define con ALTER PROCEDURE. Se recomienda validar si el procedimiento ya existe en "
+            "producción. Si es nuevo, usar CREATE PROCEDURE, ya que el ALTER fallará al desplegarse (error 208). Si ya "
+            "existe, registrar el cambio en el historial del encabezado."))
+        self.assertIn("creado recientemente", _observado(siempre=True)[1])
+        for datos in ({"cambio": " 25/09/2026	GECE	SE AGREGA LA CALIDAD"}, {"objeto": "CREATE"}, {"objeto": "CREATE OR ALTER"},
+                      {"fecha": "20/12/2026"}, {"fecha": "99/99/2026"}, {"fecha": ""}):
+            with self.subTest(datos=datos):
+                self.assertIsNone(_observado(**{"fecha": "31/07/2026", **datos}, siempre=True))
 
     def test_create_no_se_marca(self):
         self.assertIsNone(_observado(objeto="CREATE"))

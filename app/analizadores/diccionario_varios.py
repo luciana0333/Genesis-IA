@@ -12,7 +12,7 @@ completo en la que todo lo que no le pertenece se reemplaza por espacios.
 
 import difflib
 import re
-from typing import Callable, Dict, List, Optional, Pattern, Tuple
+from typing import Callable, Dict, List, Optional, Pattern, Set, Tuple
 
 from app.analizadores.diccionario_agrupar import agrupar
 from app.analizadores.propiedades_extendidas import leer_propiedades_extendidas
@@ -85,6 +85,27 @@ def _documentados(llamadas) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
             tuple(ll.texto("level1name") for ll in llamadas if not ll.texto("level2name")))
 
 
+def nombres_ajenos(llamadas, propio: str) -> Set[str]:
+    """
+    Con un solo objeto en el script (`propio`, ya documentado con su nombre): los nombres (limpios) que el diccionario
+    documenta y son de otro objeto, no el mismo mal escrito. Es otro si no se le parece o si tiene su propia
+    documentación: su descripción de objeto (PA_X_Del_Finalizar junto a PA_X_Del) o un elemento que el del script
+    también documenta (la columna cPeriodo en la tabla y en su Hist). Usuaria, 11 dic., PRB10: un PA o una tabla contra
+    el diccionario completo.
+    """
+    clave = _limpiar(propio)
+    documentados, con_descripcion = _documentados(llamadas)
+    if clave not in {_limpiar(d) for d in con_descripcion}:
+        con_descripcion = ()  # al del script le falta su descripción: la del nombre parecido puede ser la suya
+    elementos: Dict[str, Set[str]] = {}
+    for ll in llamadas:
+        elemento = _limpiar(ll.texto("level2name"))
+        elementos.setdefault(_limpiar(ll.texto("level1name")), set()).update([elemento] if elemento else [])
+    return {nombre for nombre, suyos in elementos.items()
+            if nombre and nombre != clave and (suyos & elementos.get(clave, set())
+                                               or es_otro_objeto(nombre, [clave], documentados, con_descripcion))}
+
+
 def _sin_documentar(claves: List[str], documentados: Tuple[str, ...]) -> List[str]:
     """
     Los objetos del script que el diccionario no documenta con su propio nombre. Un nombre que tiene su propia
@@ -111,16 +132,17 @@ def _sin_sufijo(clave: str, del_script: str, documentados: Tuple[str, ...]) -> b
 def sin_otros_objetos(texto_diccionario: str, nombre: str) -> Optional[str]:
     """
     Con un solo objeto en el script: si el diccionario lo documenta con su nombre y además documenta
-    otros objetos (que no se le parecen), devuelve el diccionario con las sentencias de esos otros en
+    otros objetos (nombres_ajenos), devuelve el diccionario con las sentencias de esos otros en
     blanco (mismas líneas), para revisar el objeto solo con lo suyo. None si no hay otros objetos.
     """
     clave = _limpiar(nombre)
     llamadas = leer_propiedades_extendidas(texto_diccionario)
     if not any(_limpiar(ll.texto("level1name")) == clave for ll in llamadas):
         return None  # el objeto no está documentado con su nombre: un nombre distinto puede ser un error
+    ajenos = nombres_ajenos(llamadas, clave)
     caracteres, hubo_otros = list(texto_diccionario), False
     for indice, ll in enumerate(llamadas):
-        if not es_otro_objeto(ll.texto("level1name"), [clave]):
+        if _limpiar(ll.texto("level1name")) not in ajenos:
             continue
         hubo_otros = True
         fin = llamadas[indice + 1].posicion if indice + 1 < len(llamadas) else len(texto_diccionario)
@@ -136,11 +158,20 @@ def objetos_sin_script(texto_diccionario: str, nombres: List[str]) -> List[Tuple
     encontrados: Dict[str, Tuple[str, List[int]]] = {}
     llamadas = leer_propiedades_extendidas(texto_diccionario)
     documentados, con_descripcion = _documentados(llamadas)
+    # Un solo objeto, documentado con su nombre: los mismos que se le apartan al revisarlo.
+    unico = len(claves) == 1 and claves[0] in {_limpiar(d) for d in documentados}
+    ajenos = nombres_ajenos(llamadas, claves[0]) if unico else set()
     for ll in llamadas:
         nombre = ll.texto("level1name")
-        if es_otro_objeto(nombre, claves, documentados, con_descripcion):
+        if _limpiar(nombre) in ajenos if unico else es_otro_objeto(nombre, claves, documentados, con_descripcion):
             encontrados.setdefault(_limpiar(nombre), (nombre, []))[1].append(ll.linea)
     return list(encontrados.values())
+
+
+def grupos_fuera_del_script(faltantes: List[Tuple[str, List[int]]], tipo: str) -> List[dict]:
+    """«… documentado que no está en el script» con varios: tabla Procedimiento | Líneas (usuaria, 11 dic.)."""
+    return [{"nombre": nombre, "tipo": tipo, "tituloDetalle": "Líneas", "enCajitas": True,
+             "lineas": lineas, "etiquetas": [str(linea) for linea in lineas]} for nombre, lineas in faltantes]
 
 
 def repartir_diccionario(texto_diccionario: str, nombres: List[str]) -> List[List[Rango]]:
