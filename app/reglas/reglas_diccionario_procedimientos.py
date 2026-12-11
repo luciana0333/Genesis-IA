@@ -350,4 +350,12 @@ REGLAS_DICCIONARIO_PROCEDIMIENTOS = {
         alcance="funcion",
         activo=True,
     ),
+    "TRANSACCION_INCOMPLETA": ReglaDiccionario(
+        codigo="TRANSACCION_INCOMPLETA",
+        nombre="Transacción sin COMMIT o ROLLBACK",
+        severidad="alto",
+        descripcion="Si el script del diccionario usa BEGIN TRANSACTION, tiene su COMMIT y su ROLLBACK (usuaria, 11 dic.).",
+        alcance="procedimiento",
+        activo=True,
+    ),
 }

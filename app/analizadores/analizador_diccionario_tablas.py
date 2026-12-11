@@ -21,8 +21,9 @@ from app.analizadores.palabra_repetida import palabra_repetida_agrupada
 from app.analizadores.descripcion_formato import descripcion_sin_formato
 from app.analizadores.nombre_por_prefijo import emparejar_por_prefijo, solo_un_error_por_sentencia
 from app.analizadores.diccionario_varios import (
-    agrupar_varios, es_otro_objeto, nombres_del_script, objetos_sin_script, por_objeto,
+    agrupar_varios, grupos_fuera_del_script, nombres_del_script, objetos_sin_script, por_objeto, sin_otros_objetos,
 )
+from app.analizadores.transaccion_diccionario import mensaje_transaccion, transacciones_incompletas
 from app.analizadores.objetos_repetidos import hallazgo_repetidos, quitar_creaciones_repetidas
 from app.analizadores.ortografia import (
     ACCION_ORTOGRAFIA, elemento_ortografico, palabras_mal_escritas, redactar_error_ortografico, usar_nombres_del_script,
@@ -388,16 +389,6 @@ def _tabla_documentada_con_su_nombre(llamadas: List[LlamadaPropiedad], nombre_ta
     )
 
 
-def _de_otra_tabla(ll: LlamadaPropiedad, llamadas: List[LlamadaPropiedad], nombre_tabla: str) -> bool:
-    """
-    La sentencia documenta otra tabla que no vino en el script (se avisa como «tabla fuera del script»):
-    la tabla del script ya está documentada con su nombre y este nombre no se le parece. Un nombre
-    parecido (EsquemaSupervisor por EsquemaSupervisores) sí es un error al escribirlo.
-    """
-    return (_tabla_documentada_con_su_nombre(llamadas, nombre_tabla)
-            and es_otro_objeto(ll.texto("level1name"), [nombre_tabla.strip("[]").upper()]))
-
-
 def _validar_nombre_tabla(llamadas: List[LlamadaPropiedad], nombre_tabla: str) -> List[Hallazgo]:
     return [
         _hallazgo(
@@ -411,7 +402,6 @@ def _validar_nombre_tabla(llamadas: List[LlamadaPropiedad], nombre_tabla: str) -
         if ll.texto("level1type").upper() == "TABLE"
         and ll.texto("level1name")
         and ll.texto("level1name").upper() != nombre_tabla.upper()
-        and not _de_otra_tabla(ll, llamadas, nombre_tabla)
     ]
 
 
@@ -574,8 +564,6 @@ def _validar_columnas_inexistentes(
     if tipo_sentencia != "CREATE":
         return []
     reales = {c.upper() for c in columnas_reales}
-    # Las columnas de otras tablas (que no vinieron en el script) no se comparan con las de esta.
-    llamadas = [ll for ll in llamadas if not _de_otra_tabla(ll, llamadas, nombre_tabla)]
     # «¿Quiso decir…?» solo propone columnas que aún no están documentadas (una ya documentada no es la buscada).
     documentadas = _columnas_documentadas(llamadas)
     sin_documentar = {c for c in columnas_reales if c.upper() not in documentadas}
@@ -994,11 +982,14 @@ def _verificar_diccionario_tablas(texto_tabla: str, texto_diccionario: str) -> L
         duplicada.seccion = "objeto"
     varias = por_objeto(texto_tabla, texto_diccionario, _ENCABEZADO_TABLA, _nombre_del_encabezado)
     if varias is None:
+        # Si el diccionario documenta además otras tablas (Siniestro y SiniestroHist), se revisa solo lo de esta y las
+        # otras se avisan una vez como «tabla fuera del script» (igual que en procedimientos; usuaria, 11 dic.).
+        _, nombre_tabla = extraer_esquema_y_nombre(texto_tabla)
+        propio = sin_otros_objetos(texto_diccionario, nombre_tabla) if nombre_tabla else None
         hallazgos = agrupar(
-            juntar_ortografia(_revisar_tabla(texto_tabla, texto_diccionario), ACCION_ORTOGRAFIA),
+            juntar_ortografia(_revisar_tabla(texto_tabla, propio or texto_diccionario), ACCION_ORTOGRAFIA),
             _PLANTILLAS_AGRUPADAS,
         )
-        _, nombre_tabla = extraer_esquema_y_nombre(texto_tabla)
         if nombre_tabla and _tabla_documentada_con_su_nombre(leer_propiedades_extendidas(texto_diccionario),
                                                              nombre_tabla):
             hallazgos += _tablas_fuera_del_script(
@@ -1015,6 +1006,14 @@ def _verificar_diccionario_tablas(texto_tabla: str, texto_diccionario: str) -> L
         hallazgos += _tablas_fuera_del_script(
             texto_diccionario, nombres_del_script(texto_tabla, _ENCABEZADO_TABLA, _nombre_del_encabezado)
         )
+    # Si el script del diccionario usa BEGIN TRANSACTION, tiene su COMMIT y su ROLLBACK (usuaria, 11 dic.).
+    incompletas = transacciones_incompletas(texto_diccionario)
+    if incompletas and REGLAS_DICCIONARIO_TABLAS["TRANSACCION_INCOMPLETA"].activo:
+        transaccion = _hallazgo(incompletas[0][0], "TRANSACCION_INCOMPLETA", mensaje_transaccion(incompletas))
+        if len(incompletas) > 1:
+            transaccion.lineas = [linea for linea, _ in incompletas]
+        transaccion.seccion = "diccionario"
+        hallazgos.append(transaccion)
     # «Copiar consulta de validación» en lo que pide verificar el diccionario (usuaria, 23 nov.).
     adjuntar_consulta(hallazgos, _REGLAS_CON_CONSULTA, "tabla", _tablas_modificadas(texto_tabla))
     return ([duplicada] if duplicada else []) + hallazgos
@@ -1084,6 +1083,8 @@ def _tablas_fuera_del_script(texto_diccionario: str, nombres: List[str]) -> List
     )
     hallazgo.lineas = lineas
     hallazgo.seccion = "diccionario"
+    if not unica:
+        hallazgo.grupos = grupos_fuera_del_script(faltantes, "Tabla")
     return [hallazgo]
 
 
@@ -1146,7 +1147,7 @@ def _revisar_tabla(texto_tabla: str, texto_diccionario: str) -> List[Hallazgo]:
     nombre_mal_escrito = _validar_nombre_tabla(llamadas, nombre_tabla)
     # Igual si la descripción de la tabla está con el nombre mal escrito: basta con decir que no coincide.
     if any(_es_de_tabla(ll) and not _es_de_columna(ll) and ll.texto("level1name").upper() != nombre_tabla.upper()
-           and not _de_otra_tabla(ll, llamadas, nombre_tabla) for ll in llamadas):
+           for ll in llamadas):
         hallazgos = [h for h in hallazgos if h.regla != "TABLA_SIN_DESCRIPCION"]
     hallazgos += nombre_mal_escrito
     hallazgos += _validar_descripciones_vacias(llamadas)

@@ -125,3 +125,8 @@ bedrock
 outbox
 request
 hash
+# Partida registral y proforma (usuaria, 11 dic., PRB10 80PSA2026_Tb01: sugería «registrar» y «profería»).
+registral
+registrales
+proforma
+proformas

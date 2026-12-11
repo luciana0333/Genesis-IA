@@ -289,6 +289,13 @@ def _texto_mas_numero_validar(h: Dict) -> Partes:
 
 
 def _dato_cortado(h: Dict) -> Partes:
+    if _COLUMNA_DE_VARIABLE_TABLA.match(h["origen"]):
+        # Columna de una temporal o variable tabla: texto de la usuaria (11 dic.); puede ser la temporal la que sobra.
+        return (f"Se identificó que {h['origen']}, declarada como {h['tipoOrigen']}, se asigna a la variable "
+                f"{h['variable']}, declarada como {h['tipoVariable']}.",
+                f"Se recomienda validar el tamaño real del dato y mantener ambos con la misma longitud, ya que, si supera "
+                f"{'el' if int(h['largo']) == 1 else 'los'} {_cantidad(int(h['largo']), 'carácter', 'caracteres')}, se "
+                f"truncará y se perderá información.")
     return (f"Se identificó que {h['origen']} ({h['tipoOrigen']}) se guarda en {h['variable']}, declarada como "
             f"{h['tipoVariable']}.",
             f"Se recomienda validar que el dato no supere los {h['largo']} caracteres o declarar la variable con el "
@@ -298,7 +305,7 @@ def _dato_cortado(h: Dict) -> Partes:
 
 # «Dato que se corta en una variable más chica» con varios casos: en tabla, no en el párrafo (usuaria, 7 dic.).
 DATO_CORTADO_EN_TABLA_DESDE = 2
-_COLUMNA_DE_VARIABLE_TABLA = re.compile(r"^la columna (\S+) de (@\S+)$")
+_COLUMNA_DE_VARIABLE_TABLA = re.compile(r"^la columna (\S+) de ([@#]\S+)$")
 _VALOR_DEL_XML = re.compile(r"^el valor '(.*)' del XML$")
 
 
@@ -356,6 +363,13 @@ def _between(h: Dict) -> Partes:
     return (f"Se identificó {h['expresion']} BETWEEN … AND {h['hasta']}, donde {h['expresion']} guarda fecha y hora.",
             f"Usar {h['expresion']} >= fecha inicial AND {h['expresion']} < día siguiente a la fecha final, ya que "
             f"BETWEEN deja fuera todo el último día después de las 00:00.")
+
+
+def _between_validar(h: Dict) -> Partes:
+    """Tabla física: no se sabe si la columna guarda hora (usuaria, 10 dic., PRB10 PA_BienesAsegurados_Sel_Bienes)."""
+    return (f"Se identificó un BETWEEN sobre la fecha {h['expresion']} con un límite sin hora ({h['hasta']}).",
+            "Se recomienda validar si la columna guarda hora y, de ser así, usar >= fecha inicial y < día siguiente a la "
+            "final, ya que se perderían los registros del último día.")
 
 
 def _rowcount(h: Dict) -> Partes:
@@ -630,6 +644,21 @@ def _distinct(h: Dict) -> Partes:
     return ("Se identificó un SELECT DISTINCT con JOIN.",
             "Se recomienda revisar las condiciones del JOIN, ya que el DISTINCT puede estar ocultando filas repetidas "
             "por una condición incompleta y obliga a ordenar todo el resultado.")
+
+
+def _join_sin_relacion(h: Dict) -> Partes:
+    """Aprobado por la usuaria (10 dic., PRB10 PA_BienesServicios_Sel_BienesPorRubro), en severidad media."""
+    return (f"Se identificó un JOIN con {h['tabla']} cuya condición no utiliza ninguna columna de esa tabla.",
+            f"Se recomienda relacionarla por su campo en común (ej.: ON {h['alias']}.nCodigo = {h['otra']}.nCodigo), ya "
+            f"que, de lo contrario, se cruza con todos sus registros y el resultado puede ser incorrecto.")
+
+
+def _decimal_sin_decimales(h: Dict) -> Partes:
+    """Aprobado por la usuaria (10 dic., PRB10 dbo.PA_Ins_MovBaja), en severidad media."""
+    tipo = f" {h['tipoDato']}" if h.get("tipoDato") else ""
+    return (f"Se identificó {h['frase']}{tipo} sin indicar sus decimales.",
+            "Se recomienda definirlos (ej.: DECIMAL(18,2)), ya que, sin ellos, SQL Server redondea a entero "
+            "(1250.75 se guarda como 1251).")
 
 
 def _orden_insert(h: Dict) -> Partes:
@@ -939,6 +968,7 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "TEXTO_MAS_NUMERO_VALIDAR": (Severidad.ALTO, _texto_mas_numero_validar),
     "DATO_CORTADO_EN_VARIABLE": (Severidad.ALTO, _dato_cortado),
     "BETWEEN_FECHA_SIN_HORA": (Severidad.ALTO, _between),
+    "BETWEEN_FECHA_VALIDAR": (Severidad.BAJO, _between_validar),  # bajo (usuaria, 11 dic.)
     "ROWCOUNT_DESPUES_DE_OTRA": (Severidad.ALTO, _rowcount),
     "PARAMETRO_OUTPUT_SIN_VALOR": (Severidad.ALTO, _output_sin_valor),
     "ROLLBACK_SIN_VALIDAR": (Severidad.ALTO, _rollback),
@@ -969,6 +999,8 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "OR_ENTRE_COLUMNAS": (Severidad.BAJO, _or),
     "UNION_SIN_ALL": (Severidad.BAJO, _union_sin_all),
     "UNION_EN_SUMA": (Severidad.ALTO, _union_en_suma),  # el total puede salir menor (usuaria, 9 dic.)
+    "DECIMAL_SIN_DECIMALES": (Severidad.MEDIO, _decimal_sin_decimales),  # medio (usuaria, 10 dic.)
+    "JOIN_SIN_RELACION": (Severidad.MEDIO, _join_sin_relacion),  # medio (usuaria, 10 dic.)
     "DISTINCT_CON_JOIN": (Severidad.BAJO, _distinct),
     "ORDER_BY_EN_INSERT": (Severidad.BAJO, _orden_insert),
     "ANIDAMIENTO_EXCESIVO": (Severidad.BAJO, _anidamiento),
@@ -1076,6 +1108,8 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     # «usos de»: el número cuenta cada llamada, no las funciones distintas (22 nov.).
     "FUNCION_ESCALAR_POR_FILA": ("usos de funciones escalares dentro de una consulta", lambda h: h["funcion"], None),
     "TOP_SIN_ORDER_BY": ("TOP sin ORDER BY", lambda h: h["top"], None),
+    "DECIMAL_SIN_DECIMALES": ("datos en DECIMAL o NUMERIC sin indicar sus decimales", lambda h: h["elemento"], None),
+    "JOIN_SIN_RELACION": ("JOIN cuya condición no utiliza ninguna columna de la tabla unida", lambda h: h["tabla"], None),
     "LIKE_COMODIN_INICIO": ("LIKE con el comodín al inicio", lambda h: f"{h['columna']} LIKE '{h['patron']}'", None),
     "OR_ENTRE_COLUMNAS": ("OR entre columnas en el WHERE", lambda h: f"{h['primera']} OR {h['segunda']}", None),
     "COLUMNA_REPETIDA_EN_TABLA": ("columnas que se definen dos veces", lambda h: f"{h['columna']} en {h['tabla']}", None),
@@ -1090,6 +1124,8 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
                                 lambda h: h["variable"], None),
     "BETWEEN_FECHA_SIN_HORA": ("BETWEEN sobre datos que guardan fecha y hora",
                                lambda h: f"{h['expresion']} BETWEEN … AND {h['hasta']}", None),
+    "BETWEEN_FECHA_VALIDAR": ("BETWEEN sobre fechas con un límite sin hora",
+                              lambda h: f"{h['expresion']} (hasta {h['hasta']})", None),
     "COMPARACION_CON_NULL": ("comparaciones con NULL que nunca son verdaderas", lambda h: h["comparacion"], None),
     "CONVERSION_PREVISIBLE_VALIDAR": ("comparaciones de columnas con valores de otro tipo",
                                       lambda h: f"{h['columna']} con {h['otro']} ({h['tipoDato']})", None),
@@ -1162,8 +1198,10 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
 
 # Tipos cuyo número es la cantidad de casos (cada TOP, cada comparación), no de cosas distintas (22 nov.).
 _CUENTA_CASOS = {
-    "FUNCION_ESCALAR_POR_FILA", "TOP_SIN_ORDER_BY", "LIKE_COMODIN_INICIO", "OR_ENTRE_COLUMNAS", "DIVISION_SIN_NULLIF",
-    "ASIGNACION_VARIAS_FILAS", "BETWEEN_FECHA_SIN_HORA", "COMPARACION_CON_NULL", "CONVERSION_PREVISIBLE",
+    "FUNCION_ESCALAR_POR_FILA", "TOP_SIN_ORDER_BY", "JOIN_SIN_RELACION", "LIKE_COMODIN_INICIO",
+    "OR_ENTRE_COLUMNAS", "DIVISION_SIN_NULLIF",
+    "ASIGNACION_VARIAS_FILAS", "BETWEEN_FECHA_SIN_HORA", "BETWEEN_FECHA_VALIDAR", "COMPARACION_CON_NULL",
+    "CONVERSION_PREVISIBLE",
     "CONVERSION_PREVISIBLE_VALIDAR",
     "COUNT_EN_LUGAR_DE_EXISTS", "INSERT_COLUMNAS_NO_COINCIDEN", "ISNULL_EN_CONDICION", "ISNULL_TRUNCA",
     "VALUES_FILAS_DISTINTAS",
@@ -1199,6 +1237,8 @@ _QUE_HACER_EN_PLURAL = {
                                 "escalar propia se ejecuta una vez por cada fila.",
     "COLUMNA_REPETIDA_EN_TABLA": "Retirar las columnas repetidas, ya que SQL Server no podrá crear la tabla "
                                  "(error 2705).",
+    "JOIN_SIN_RELACION": "Se recomienda relacionar cada tabla por su campo en común, ya que, de lo contrario, se cruza "
+                         "con todos sus registros y el resultado puede ser incorrecto.",
     "OR_ENTRE_COLUMNAS": "Se recomienda evaluar separarlos en dos consultas con UNION ALL, ya que un OR entre "
                          "columnas distintas suele impedir el uso de los índices.",
     "DIVISION_SIN_NULLIF": "Se recomienda proteger cada divisor con NULLIF(divisor, 0), ya que si el divisor es 0 el "
@@ -1209,6 +1249,8 @@ _QUE_HACER_EN_PLURAL = {
                                "si la tabla tiene varias filas la variable queda con el valor de cualquiera de ellas.",
     "BETWEEN_FECHA_SIN_HORA": "Usar columna >= fecha inicial AND columna < día siguiente a la fecha final, ya que BETWEEN "
                               "deja fuera todo el último día después de las 00:00.",
+    "BETWEEN_FECHA_VALIDAR": "Se recomienda validar si las columnas guardan hora y, de ser así, usar >= fecha inicial y "
+                             "< día siguiente a la final, ya que se perderían los registros del último día.",
     "COMPARACION_CON_NULL": "Usar IS NULL o IS NOT NULL, ya que en SQL Server una comparación con NULL usando = o <> no "
                             "devuelve verdadero ni falso.",
     "COUNT_EN_LUGAR_DE_EXISTS": "Se recomienda usar EXISTS o NOT EXISTS (SELECT 1 FROM …), ya que EXISTS se detiene en el "

@@ -23,8 +23,9 @@ from app.analizadores.diccionario_agrupar import agrupar, asignar_secciones, con
 from app.analizadores.diccionario_nomenclatura import nomenclatura_procedimiento
 from app.analizadores.nombre_por_prefijo import emparejar_por_prefijo, solo_un_error_por_sentencia
 from app.analizadores.diccionario_varios import (
-    agrupar_varios, nombres_del_script, objetos_sin_script, por_objeto, sin_otros_objetos,
+    agrupar_varios, grupos_fuera_del_script, nombres_del_script, objetos_sin_script, por_objeto, sin_otros_objetos,
 )
+from app.analizadores.transaccion_diccionario import mensaje_transaccion, transacciones_incompletas
 from app.analizadores.objetos_repetidos import hallazgo_repetidos, quitar_creaciones_repetidas
 from app.analizadores.palabra_repetida import palabra_repetida_agrupada
 from app.analizadores.descripcion_formato import descripcion_sin_formato
@@ -1113,7 +1114,26 @@ def _verificar_diccionario(
         )
     hallazgos += _documentacion_existente_en_alter(texto_procedimiento, texto_diccionario)
     hallazgos = _unir_validacion_alter(hallazgos)
+    hallazgos += _transaccion_incompleta(texto_diccionario)
     return ([duplicado] if duplicado else []) + hallazgos
+
+
+def _transaccion_incompleta(texto_diccionario: str) -> List[Hallazgo]:
+    """BEGIN TRANSACTION sin su COMMIT o su ROLLBACK en el script del diccionario (usuaria, 11 dic.)."""
+    incompletas = transacciones_incompletas(texto_diccionario)
+    if not incompletas or not REGLAS_DICCIONARIO_PROCEDIMIENTOS["TRANSACCION_INCOMPLETA"].activo:
+        return []
+    hallazgo = Hallazgo(
+        linea=incompletas[0][0],
+        origen=OrigenAnalisis.DICCIONARIO,
+        severidad=Severidad(REGLAS_DICCIONARIO_PROCEDIMIENTOS["TRANSACCION_INCOMPLETA"].severidad),
+        regla="TRANSACCION_INCOMPLETA",
+        mensaje=mensaje_transaccion(incompletas),
+    )
+    if len(incompletas) > 1:
+        hallazgo.lineas = [linea for linea, _ in incompletas]
+    hallazgo.seccion = "diccionario"
+    return [hallazgo]
 
 
 def _enumerar(elementos: List[str]) -> str:
@@ -1308,6 +1328,8 @@ def _procedimientos_fuera_del_script(texto_diccionario: str, nombres: List[str])
     )
     hallazgo.lineas = lineas
     hallazgo.seccion = "diccionario"
+    if not unico:
+        hallazgo.grupos = grupos_fuera_del_script(faltantes, o.nombre.capitalize())
     return [hallazgo]
 
 

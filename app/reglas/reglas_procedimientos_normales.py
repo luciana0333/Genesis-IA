@@ -26,8 +26,8 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         codigo="ALTER_EN_PROCEDIMIENTO_NUEVO",
         nombre="Posible CREATE en lugar de ALTER",
         severidad="bajo",
-        descripcion="Procedimiento con ALTER cuyo encabezado indica que se creó hace poco (hasta 14 días) y no "
-                    "registra cambios en su historial: podría ser un CREATE (usuaria, 30 nov.).",
+        descripcion="Procedimiento con ALTER cuyo encabezado indica su fecha de creación y no registra cambios en su "
+                    "historial: podría ser un CREATE o faltar el cambio en el historial (usuaria, 30 nov. y 11 dic.).",
         alcance="procedimiento",
         activo=True,
     ),
@@ -366,6 +366,15 @@ REGLAS_PROCEDIMIENTOS_NORMALES = {
         nombre="Múltiples JOIN sobre la misma tabla",
         severidad="medio",
         descripcion="Una misma tabla no debe unirse con más de 3 JOIN en la misma consulta.",
+        alcance="procedimiento",
+        activo=True,
+    ),
+    "TABLA_REPETIDA_VALIDAR": ReglaDiccionario(
+        codigo="TABLA_REPETIDA_VALIDAR",
+        nombre="Validar JOIN sobre la misma tabla",
+        # Catálogo (Constante) con un código repetido por columnas distintas (usuaria, 10 dic., PRB10).
+        severidad="bajo",
+        descripcion="Varios JOIN a un mismo catálogo que obtienen datos distintos: validar si se pueden unificar.",
         alcance="procedimiento",
         activo=True,
     ),

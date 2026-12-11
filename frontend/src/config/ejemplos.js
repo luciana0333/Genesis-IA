@@ -11,6 +11,13 @@ BEGIN
     WHERE nClienteId = @nClienteId;
 END;`;
 
+// En Diccionarios basta con la firma (usuaria, 11 dic.): no se carga el cuerpo.
+export const FIRMA_PROCEDIMIENTO = `CREATE PROCEDURE CLICKTOPAY.PA_Cliente_Sel_PorId
+(
+    @nClienteId INT
+)
+AS`;
+
 export const SQL_TABLA = `CREATE TABLE CLICKTOPAY.Cliente (
     nClienteId INT IDENTITY(1,1) NOT NULL,
     cCodPersona VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
@@ -46,15 +53,12 @@ export const DICCIONARIO_PROCEDIMIENTO = `EXEC sys.sp_addextendedproperty
 @level1type=N'PROCEDURE', @level1name=N'PA_Cliente_Sel_PorId'
 GO`;
 
-export const SQL_FUNCION = `CREATE FUNCTION CLICKTOPAY.FN_Cliente_Nombre
+export const FIRMA_FUNCION = `CREATE FUNCTION CLICKTOPAY.FN_Cliente_Nombre
 (
     @nClienteId INT
 )
 RETURNS VARCHAR(100)
-AS
-BEGIN
-    RETURN (SELECT cNombre FROM CLICKTOPAY.Cliente WHERE nClienteId = @nClienteId);
-END;`;
+AS`;
 
 export const DICCIONARIO_FUNCION = `EXEC sys.sp_addextendedproperty
 @name=N'MS_Description',
