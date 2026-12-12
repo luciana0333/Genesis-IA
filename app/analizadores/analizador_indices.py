@@ -31,7 +31,7 @@ from app.reglas.reglas_tablas import REGLAS_TABLAS
 # Más columnas que esta en el INCLUDE se piden validar (ocupan espacio en el índice).
 _MAXIMO_INCLUIDAS = 5
 _IDENTIFICADOR = r"(?:\[[^\]]+\]|[#@]?[A-Za-z_][\w$#]*)"
-_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}}"
 _TIPOS_NO_INDEXABLES = re.compile(r"^(?:N?VARCHAR|VARBINARY)\s*\(\s*MAX\s*\)$|^(?:N?TEXT|IMAGE|XML)$", re.IGNORECASE)
 # Columnas de texto descriptivo: no sirven para buscar ni filtrar y vuelven pesado el
 # índice. Se reconocen por una parte de su nombre (cDescripcion, CPERSDIRECCION...).

@@ -8,7 +8,7 @@ import re
 from typing import List, Optional, Tuple
 
 _IDENTIFICADOR = r"(?:\[[^\]]+\]|[#@]?[A-Za-z_][\w$#]*)"
-_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}}"
 _INDEX = re.compile(r"\bINDEX\s*(?:\(\s*([^)]*?)\s*\)|=\s*(\[[^\]]+\]|\w+))", re.IGNORECASE)
 _TABLA_ANTES = re.compile(
     rf"(?<![\w@#$])(?:FROM|JOIN|UPDATE|INTO)\s+({_REFERENCIA})(?:\s+(?:AS\s+)?[A-Za-z_][\w$#]*)?\s*$", re.IGNORECASE,

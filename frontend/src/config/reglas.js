@@ -76,6 +76,7 @@ export const NOMBRES_REGLAS = {
   UNION_EN_SUMA: 'UNION sin ALL antes de sumar',
   DECIMAL_SIN_DECIMALES: 'DECIMAL sin decimales',
   JOIN_SIN_RELACION: 'JOIN sin relacionar la tabla',
+  LEFT_JOIN_SIN_USO: 'LEFT JOIN que no se usa',
   DISTINCT_CON_JOIN: 'DISTINCT con JOIN',
   ORDER_BY_EN_INSERT: 'ORDER BY en un INSERT',
   SQL_DINAMICO_CONCATENA_PARAMETRO: 'SQL dinámico con riesgo de inyección',

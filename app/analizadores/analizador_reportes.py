@@ -18,6 +18,7 @@ from app.analizadores.encabezado import (
 from app.analizadores.excepciones_compartidas import en_tabla_para_descartar, raiserror_informativo, tablas_para_descartar, va_a_columna_json
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
 from app.analizadores.agrupar_casos import Plantilla, accion_del_primero, agrupar_casos
+from app.analizadores.nombre_de_tabla import tablas_unicas
 from app.analizadores.plantillas_agrupadas import PLANTILLA_COLLATE_DATABASE_DEFAULT, PLANTILLA_ESQUEMA_ENTRE_BASES
 from app.analizadores.indice_forzado import indice_forzado_agrupado
 from app.analizadores.select_estrella import (
@@ -195,7 +196,7 @@ _ALIAS_Y_NOLOCK = re.compile(
 def _tabla_del_alias(limpio: str, alias: str) -> str:
     """Tabla a la que apunta un alias en un FROM o JOIN (dbo.Cliente c → dbo.Cliente); si no, el alias."""
     match = re.search(
-        rf"(?<![\w@#$])(?:FROM|JOIN)\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})\s+(?:AS\s+)?{re.escape(alias)}\b",
+        rf"(?<![\w@#$])(?:FROM|JOIN)\s+({_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}})\s+(?:AS\s+)?{re.escape(alias)}\b",
         limpio, re.IGNORECASE,
     )
     return match.group(1).strip() if match else alias
@@ -251,7 +252,7 @@ def _tabla_de_la_cte(limpio: str, nombre: str) -> Optional[str]:
         if nivel == 0:
             fin = i
             break
-    tabla = re.search(rf"\bFROM\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})",
+    tabla = re.search(rf"\bFROM\s+({_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}})",
                       limpio[definicion.end():fin], re.IGNORECASE)
     return tabla.group(1).strip() if tabla else None
 
@@ -424,7 +425,7 @@ def _validar_sentencias(texto: str, limpio: str) -> List[Hallazgo]:
         ),
         (
             rf"\bSELECT\s+(?:ALL\s+|DISTINCT\s+)?(?:TOP\s*(?:\(\s*[\w@]+\s*\)|\d+)\s*(?:PERCENT\s+)?(?:WITH\s+TIES\s+)?)?"
-            rf"\*(?:\s+INTO\s+[#\w\[\].]+)?(?:\s+FROM\s+(?P<tabla>{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})(?P<funcion>\s*\()?)?",
+            rf"\*(?:\s+INTO\s+[#\w\[\].]+)?(?:\s+FROM\s+(?P<tabla>{_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}})(?P<funcion>\s*\()?)?",
             "SELECT_ESTRELLA_PROHIBIDO",
             lambda m: _mensaje_select_estrella(m.group("tabla"), bool(m.group("funcion"))),
         ),
@@ -535,17 +536,20 @@ def _validar_modificaciones_fisicas(texto: str, limpio: str) -> List[Hallazgo]:
             if base is None or _es_temporal(base):
                 continue
             tabla = f"{base} (mediante la CTE {tabla})"
+        # «INSERT MovCap» e «INSERT INTO MOVCAP» son la misma operación sobre la misma tabla (usuaria, 11 dic.).
+        operacion = " ".join(match.group(1).upper().split())
+        operacion = {"INSERT": "INSERT INTO", "DELETE": "DELETE FROM", "MERGE": "MERGE INTO"}.get(operacion, operacion)
         if not _es_temporal(tabla):
             hallazgos.append(_con_elemento(_hallazgo(
                 texto,
                 match.start(2),
                 "MODIFICACION_TABLA_FISICA",
-                f"Se identificó que el reporte modifica la tabla {tabla} con {' '.join(match.group(1).upper().split())}. "
+                f"Se identificó que el reporte modifica la tabla {tabla} con {operacion}. "
                 # «Qué hacer» con el texto de la usuaria (13 nov.; política del DBA).
                 f"Se recomienda gestionar este cambio con el equipo de Proyectos, ya que el área de Gestión de "
                 f"Datos debe limitarse a realizar consultas de información y no crear ni modificar tablas dentro de "
                 f"las bases de datos.",
-            ), tabla, " ".join(match.group(1).upper().split())))
+            ), tabla, operacion))
     return hallazgos
 
 
@@ -813,7 +817,7 @@ def _validar_accion_del_nombre(texto: str, limpio: str) -> List[Hallazgo]:
     En un ALTER no se revisa: el objeto ya existe.
     """
     match = re.search(
-        rf"\bCREATE\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})",
+        rf"\bCREATE\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+({_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}})",
         limpio, re.IGNORECASE,
     )
     if not match:
@@ -874,7 +878,7 @@ def _validar_prefijo_variables(texto: str, limpio: str) -> List[Hallazgo]:
 def _validar_esquema_procedimiento(texto: str, limpio: str) -> List[Hallazgo]:
     """El procedimiento del reporte indica su esquema, tanto al crearlo como al modificarlo."""
     match = re.search(
-        rf"\b(CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})",
+        rf"\b(CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+({_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}})",
         limpio, re.IGNORECASE,
     )
     if not match or "." in match.group(2):
@@ -1156,12 +1160,8 @@ def _mensaje_sin_nolock(tablas: List[str]) -> str:
 def _agrupar_sin_nolock(grupo: List[Hallazgo]) -> Hallazgo:
     """Todas las tablas sin NOLOCK en una sola observación; las líneas van en el encabezado."""
     ordenados = sorted(grupo, key=lambda h: h.linea)
-    # dbo.Cliente y [dbo].[Cliente] son la misma tabla: una vez, como se escribió primero (sin corchetes).
-    unicas: Dict[str, str] = {}
-    for h in ordenados:
-        nombre = re.sub(r"[\[\]\s]", "", h.elemento)
-        unicas.setdefault(nombre.lower(), nombre)
-    tablas = list(unicas.values())
+    # dbo.Cliente, [dbo].[Cliente] y Cliente son la misma tabla: una vez (ver nombre_de_tabla).
+    tablas = tablas_unicas(h.elemento for h in ordenados)
     resumen = Hallazgo(
         linea=ordenados[0].linea,
         origen=ordenados[0].origen,
