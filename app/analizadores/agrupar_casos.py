@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Union
 
 from app.modelos.hallazgo import Hallazgo
+from app.analizadores.nombre_de_tabla import clave_de_tabla, es_nombre
 
 CASOS_EN_PARRAFO = 2
 CASOS_EN_VINETAS = 3  # desde 4, tabla
@@ -65,8 +66,22 @@ def agrupar_casos(grupo: List[Hallazgo], plantilla: Plantilla) -> Hallazgo:
     grupo = sorted(grupo, key=lambda h: (h.linea, getattr(h, "posicion", 0)))
     lineas = sorted({h.linea for h in grupo})
     casos: Dict[str, Dict[str, list]] = {}
+    # SQL Server no distingue mayúsculas en los nombres (collation CI de la Caja): «DBCMACICACONSOL..Tabla» y
+    # «dbCmacicaConsol..Tabla» son el mismo caso, igual que «X» y «dbo.X»; se nombra como se escribió la primera vez
+    # (usuaria, 11 dic.). Lo que no es un nombre (una expresión) solo se compara sin mayúsculas.
+    def clave_de(nombre: str) -> str:
+        return clave_de_tabla(nombre) if es_nombre(nombre) else nombre.casefold()
+
+    # Con el esquema si alguna vez se escribió con él (dbo.Producto antes que Producto).
+    escritos: Dict[str, str] = {}
     for h in grupo:
-        caso = casos.setdefault(getattr(h, "elemento", None) or h.mensaje, {"lineas": [], "detalles": []})
+        nombre = getattr(h, "elemento", None) or h.mensaje
+        previo = escritos.get(clave_de(nombre))
+        if previo is None or ("." not in previo and "." in nombre and es_nombre(nombre)):
+            escritos[clave_de(nombre)] = nombre
+    for h in grupo:
+        nombre = escritos[clave_de(getattr(h, "elemento", None) or h.mensaje)]
+        caso = casos.setdefault(nombre, {"lineas": [], "detalles": []})
         caso["lineas"].append(h.linea)
         detalle = getattr(h, "detalle", None)
         caso["detalles"].append(detalle)

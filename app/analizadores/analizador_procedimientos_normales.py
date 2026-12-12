@@ -33,6 +33,7 @@ from app.analizadores.encabezado import (
 )
 from app.analizadores.esquema_entre_bases import esquemas_omitidos
 from app.analizadores.agrupar_casos import Plantilla, accion_del_primero, agrupar_casos
+from app.analizadores.nombre_de_tabla import tablas_unicas
 from app.analizadores.plantillas_agrupadas import PLANTILLA_COLLATE_DATABASE_DEFAULT, PLANTILLA_ESQUEMA_ENTRE_BASES
 from app.analizadores.indice_forzado import indice_forzado_agrupado
 from app.analizadores.openxml import openxml_agrupado
@@ -173,7 +174,9 @@ def _es_temporal(nombre: str) -> bool:
     return nombre.strip("[]").startswith(("#", "@"))
 
 
-_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+# Nombre de tabla de 1 a 3 partes; admite Base..Tabla (esquema omitido, usuaria 11 dic.: «DBCMACICACONSOL..Tabla»
+# se leía como la tabla «DBCMACICACONSOL»).
+_REFERENCIA = rf"{_IDENTIFICADOR}(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}}"
 
 
 def _limpiar_nombre(nombre: str) -> str:
@@ -350,7 +353,7 @@ def _modificaciones(limpio: str) -> List[tuple]:
     (inicio, fin, tabla o alias modificado) de cada UPDATE y DELETE. La sentencia termina en «;» o
     donde empieza la siguiente (el SET es parte del UPDATE), así sirve aunque el código no use «;».
     """
-    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    referencia = _REFERENCIA
     resultado = []
     for modificacion in re.finditer(rf"(?<![\w@#$])(?:UPDATE|DELETE(?:\s+FROM)?)\s+(?:TOP\s*\([^)]*\)\s*)?({referencia})",
                                     limpio, re.IGNORECASE):
@@ -392,7 +395,7 @@ def _tablas_que_actualiza(limpio: str) -> set:
     los reportes solo leen y llevan NOLOCK en toda tabla física (usuaria, 1 dic.).
     """
     actualizadas = {_objetivo_real(limpio[inicio:fin], objetivo) for inicio, fin, objetivo in _modificaciones(limpio)}
-    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    referencia = _REFERENCIA
     for fusion in re.finditer(rf"(?<![\w@#$])MERGE(?:\s+INTO)?\s+({referencia})", limpio, re.IGNORECASE):
         actualizadas.add(_nombre_simple(fusion.group(1)))
     return {tabla for tabla in actualizadas if not tabla.startswith(("#", "@"))}
@@ -405,7 +408,7 @@ def _nombre_simple(nombre: str) -> str:
 def _objetivo_real(sentencia: str, objetivo: str) -> str:
     """La tabla que modifica un UPDATE/DELETE, por su nombre simple: resuelve el alias en su propia sentencia
     (UPDATE A … FROM dbo.CuentaSueldo A) y la tabla derivada (UPDATE Y … JOIN (SELECT … FROM T …) Y)."""
-    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    referencia = _REFERENCIA
     simple = _nombre_simple
     real = simple(objetivo)
     for origen in re.finditer(rf"\b(?:FROM|JOIN)\s+({referencia})\s+(?:WITH\s*\([^)]*\)\s*)?(?:AS\s+)?"
@@ -515,12 +518,8 @@ _NO_SON_TABLAS_FISICAS = re.compile(r"^(?:sys|information_schema)\.|^(?:inserted
 
 def _agrupar_tablas(texto: str, regla: str, casos: List[Tuple[int, str]], mensaje) -> Hallazgo:
     """Una sola observación con todas las tablas; las líneas se recorren con la barra «1 de N»."""
-    # dbo.Areas, dbo.AREAS y [dbo].[Areas] son la misma tabla: una vez, como se escribió primero (sin corchetes).
-    unicas: Dict[str, str] = {}
-    for _, tabla in casos:
-        nombre = re.sub(r"[\[\]\s]", "", tabla)
-        unicas.setdefault(nombre.lower(), nombre)
-    tablas = list(unicas.values())
+    # dbo.Areas, dbo.AREAS, [dbo].[Areas] y Areas son la misma tabla: una vez (ver nombre_de_tabla).
+    tablas = tablas_unicas(tabla for _, tabla in casos)
     hallazgo = _hallazgo(texto, casos[0][0], regla, mensaje(tablas))
     lineas = sorted({_linea(texto, posicion) for posicion, _ in casos})
     if len(lineas) > 1:
@@ -539,7 +538,7 @@ def _validar_nolock_tablas_pesadas(texto: str, limpio: str, es_script: bool = Fa
     hallazgos = []
     consultas: List[Tuple[int, str]] = []    # (posición, tabla) de las tablas de consulta sin NOLOCK
     por_evaluar: List[Tuple[int, str]] = []  # (posición, tabla) de las demás tablas sin NOLOCK
-    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    referencia = _REFERENCIA
     modificaciones = _modificaciones(limpio)
     actualizadas = _tablas_que_actualiza(limpio)
     # UPDATE/DELETE de una tabla física: sus tablas del FROM/JOIN (y subconsultas) deciden qué filas y con qué valores
@@ -607,7 +606,7 @@ def _validar_update_from_nolock(texto: str, limpio: str) -> List[Hallazgo]:
     «DELETE FROM T WITH(NOLOCK)» da el error 1065.
     """
     hallazgos = []
-    referencia = rf"{_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}"
+    referencia = _REFERENCIA
     for update in re.finditer(rf"(?<![\w@#$])(?:UPDATE|DELETE(?:\s+FROM)?)\s+(?:TOP\s*\([^)]*\)\s*)?({referencia})",
                               limpio, re.IGNORECASE):
         objetivo = _limpiar_nombre(update.group(1))
@@ -672,7 +671,7 @@ def _validar_update_from_nolock(texto: str, limpio: str) -> List[Hallazgo]:
 def _validar_temporales(texto: str, limpio: str) -> List[Hallazgo]:
     hallazgos = []
     patron = re.compile(
-        rf"\b(FROM|JOIN)\s+({_IDENTIFICADOR})(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}}",
+        rf"\b(FROM|JOIN)\s+({_IDENTIFICADOR})(?:\s*\.(?:\s*\.)?\s*{_IDENTIFICADOR}){{0,2}}",
         re.IGNORECASE,
     )
     for match in patron.finditer(limpio):
@@ -1362,7 +1361,7 @@ def _validar_nombre_procedimiento(texto: str, limpio: str) -> List[Hallazgo]:
     """Nomenclatura: Esquema.PA_Tabla_Acción_Finalidad (en un ALTER solo el esquema)."""
     match = re.search(
         rf"\b(CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+"
-        rf"({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})",
+        rf"({_REFERENCIA})",
         limpio, re.IGNORECASE,
     )
     if not match:
@@ -2633,7 +2632,7 @@ def _validar_documentos_guardados(texto: str, limpio: str) -> List[Hallazgo]:
         ))
 
     escrituras = re.finditer(
-        rf"(?<![\w@#$])(INSERT(?:\s+INTO)?|UPDATE)\s+(?!(?:INTO|STATISTICS)\b)({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})",
+        rf"(?<![\w@#$])(INSERT(?:\s+INTO)?|UPDATE)\s+(?!(?:INTO|STATISTICS)\b)({_REFERENCIA})",
         limpio, re.IGNORECASE,
     )
     for escritura in escrituras:
@@ -2644,7 +2643,7 @@ def _validar_documentos_guardados(texto: str, limpio: str) -> List[Hallazgo]:
         if "." not in tabla and not _es_temporal(tabla):
             # UPDATE d SET ... FROM dbo.Documento d: el objetivo es la tabla del alias.
             alias = re.search(
-                rf"\bFROM\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})\s+(?:AS\s+)?{re.escape(tabla)}\b",
+                rf"\bFROM\s+({_REFERENCIA})\s+(?:AS\s+)?{re.escape(tabla)}\b",
                 tramo, re.IGNORECASE,
             )
             if alias:
@@ -2668,7 +2667,7 @@ def _validar_documentos_guardados(texto: str, limpio: str) -> List[Hallazgo]:
 
     # Una tabla física que agrega una columna para documentos.
     for match in re.finditer(
-        rf"\b(CREATE\s+TABLE|ALTER\s+TABLE)\s+({_IDENTIFICADOR}(?:\s*\.\s*{_IDENTIFICADOR}){{0,2}})", limpio, re.IGNORECASE,
+        rf"\b(CREATE\s+TABLE|ALTER\s+TABLE)\s+({_REFERENCIA})", limpio, re.IGNORECASE,
     ):
         tabla = match.group(2).strip()
         if _es_temporal(tabla):

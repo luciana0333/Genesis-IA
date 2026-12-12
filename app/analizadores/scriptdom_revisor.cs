@@ -491,6 +491,28 @@ public class GenesisBuscaOrigenes : TSqlFragmentVisitor
     }
 }
 
+// Columnas que usa una consulta (con su alias o «» si van sin alias) fuera de un tramo del texto (el ON de un JOIN).
+// SELECT * o SELECT a.* cuentan como uso; COUNT(*) no es una columna.
+public class GenesisBuscaUsos : TSqlFragmentVisitor
+{
+    public int Desde = -1, Hasta = -1;
+    public HashSet<string> Alias = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public bool SinAlias, Estrella;
+    private bool Fuera(TSqlFragment nodo) { return nodo.StartOffset < Desde || nodo.StartOffset >= Hasta; }
+    public override void Visit(ColumnReferenceExpression nodo)
+    {
+        if (!Fuera(nodo) || nodo.ColumnType == ColumnType.Wildcard || nodo.MultiPartIdentifier == null) return;
+        var partes = nodo.MultiPartIdentifier.Identifiers;
+        if (partes.Count > 1) Alias.Add(partes[partes.Count - 2].Value); else SinAlias = true;
+    }
+    public override void Visit(SelectStarExpression nodo)
+    {
+        if (!Fuera(nodo)) return;
+        var partes = nodo.Qualifier == null ? null : nodo.Qualifier.Identifiers;
+        if (partes == null || partes.Count == 0) Estrella = true; else Alias.Add(partes[partes.Count - 1].Value);
+    }
+}
+
 public class GenesisBuscaAgregado : TSqlFragmentVisitor
 {
     public int Linea;
@@ -2165,6 +2187,7 @@ public class GenesisVisitante : TSqlFragmentVisitor
             Agregar("DISTINCT_CON_JOIN", consulta.StartLine);
 
         RevisarJoinSinRelacion(consulta.FromClause, consulta.WhereClause);
+        RevisarLeftJoinSinUso(consulta);
         RevisarSubconsultasRepetidas(consulta);
     }
 
@@ -2215,6 +2238,41 @@ public class GenesisVisitante : TSqlFragmentVisitor
             if (SeRelaciona(nombre, comparaciones)) continue;
             Agregar("JOIN_SIN_RELACION", unida.StartLine, "tabla", mostrar ?? nombre, "alias", nombre,
                     "otra", enElOn.Tablas.First());
+        }
+    }
+
+    // --- LEFT JOIN cuyas columnas no se usan fuera de su ON (usuaria, 11 dic., PRB11 dbo.pa_RiesgosReporteCifrasBalance
+    // L263: «LEFT JOIN #ColocCalifProvProcTotal ccp» en una consulta que solo suma columnas de CC). No aporta datos y, si
+    // encuentra varias filas por registro, las repite y los SUM salen mayores. Solo cuando todas las columnas de la
+    // consulta llevan alias (una sin alias podría ser de esa tabla) y no hay SELECT *.
+    private void RevisarLeftJoinSinUso(QuerySpecification consulta)
+    {
+        if (consulta.FromClause == null) return;
+        var joins = new List<QualifiedJoin>();
+        foreach (var referencia in consulta.FromClause.TableReferences) JuntarJoins(referencia, joins);
+        foreach (var join in joins)
+        {
+            if (join.QualifiedJoinType != QualifiedJoinType.LeftOuter || join.SearchCondition == null) continue;
+            var unida = join.SecondTableReference as TableReferenceWithAlias;
+            if (unida == null) continue;
+            string nombre = null, mostrar = null;
+            if (unida is NamedTableReference)
+            {
+                var objeto = ((NamedTableReference)unida).SchemaObject;
+                mostrar = Nombre(objeto);
+                nombre = objeto.BaseIdentifier.Value;
+            }
+            else if (unida is VariableTableReference) mostrar = nombre = ((VariableTableReference)unida).Variable.Name;
+            else if (!(unida is QueryDerivedTable)) continue;
+            if (unida.Alias != null) nombre = unida.Alias.Value;
+            if (nombre == null) continue;
+
+            var usos = new GenesisBuscaUsos { Desde = join.SearchCondition.StartOffset,
+                                              Hasta = join.SearchCondition.StartOffset + join.SearchCondition.FragmentLength };
+            consulta.Accept(usos);
+            if (usos.SinAlias || usos.Estrella || usos.Alias.Contains(nombre)) continue;
+            Agregar("LEFT_JOIN_SIN_USO", unida.StartLine, "tabla", mostrar != null && unida.Alias != null
+                    ? mostrar + " (" + nombre + ")" : mostrar ?? nombre);
         }
     }
 
@@ -2881,6 +2939,17 @@ public class GenesisVisitante : TSqlFragmentVisitor
     private void RevisarFuncionSobreColumna(ScalarExpression lado, ScalarExpression otro, BooleanComparisonType tipo,
                                             TSqlFragment comparacion)
     {
+        // Fecha convertida a texto en el filtro (LEFT(CONVERT(VARCHAR(8), dFecha, 112), 6) = @cAnio + @cMes): se filtra
+        // por un rango de fechas (usuaria, 11 dic., PRB11). ScriptDom lee LEFT/RIGHT aparte (LeftFunctionCall).
+        string grano;
+        var fecha = FechaComoTexto(lado, out grano);
+        if (fecha != null)
+        {
+            if (NoEsFisica(TablaDe(fecha)) || EsDeLaConsultaExterna(fecha)) return;
+            Agregar("FUNCION_SOBRE_COLUMNA", comparacion.StartLine, "funcion", "FECHA_TEXTO", "columna", Texto(fecha),
+                    "expresion", Texto(lado), "comparacion", Texto(comparacion), "ejemplo", "", "grano", grano);
+            return;
+        }
         string funcion = null;
         ColumnReferenceExpression columna = null;
         var llamada = lado as FunctionCall;
@@ -2924,6 +2993,93 @@ public class GenesisVisitante : TSqlFragmentVisitor
         if (EsDeLaConsultaExterna(columna)) return;
         Agregar("FUNCION_SOBRE_COLUMNA", comparacion.StartLine, "funcion", funcion, "columna", Texto(columna),
                 "expresion", Texto(lado), "comparacion", Texto(comparacion), "ejemplo", ejemplo);
+    }
+
+    // Columna de fecha pasada a texto para compararla: CONVERT(VARCHAR(8), dFecha, 112), LEFT/RIGHT/SUBSTRING de eso,
+    // CAST(dFecha AS VARCHAR) o FORMAT(dFecha, 'yyyyMM'). Es fecha si el CONVERT trae estilo de fecha o la columna
+    // empieza con d (dFecha). `grano`: «mes» (6 caracteres del estilo 112), «anio» (4), «dia» (todo el 112) o «".
+    private static readonly HashSet<string> TiposDeTextoParaFecha = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "VARCHAR", "CHAR", "NVARCHAR", "NCHAR" };
+
+    private static ColumnReferenceExpression FechaComoTexto(ScalarExpression expresion, out string grano)
+    {
+        grano = "";
+        var e = SinParentesis(expresion);
+        int? largo = null;
+        ScalarExpression interior = null;
+        var izquierda = e as LeftFunctionCall;
+        if (izquierda != null && izquierda.Parameters.Count == 2) { interior = izquierda.Parameters[0]; largo = Entero(izquierda.Parameters[1]); }
+        var derecha = e as RightFunctionCall;
+        if (derecha != null && derecha.Parameters.Count == 2) interior = derecha.Parameters[0];
+        var llamada = e as FunctionCall;
+        if (llamada != null && llamada.CallTarget == null && llamada.Parameters.Count == 3
+            && string.Equals(llamada.FunctionName.Value, "SUBSTRING", StringComparison.OrdinalIgnoreCase))
+        {
+            interior = llamada.Parameters[0];
+            if (Entero(llamada.Parameters[1]) == 1) largo = Entero(llamada.Parameters[2]);
+        }
+        if (interior != null)
+        {
+            string interno;
+            var columnaInterior = FechaComoTexto(interior, out interno);
+            if (columnaInterior == null) return null;
+            grano = interno == "dia" && largo == 6 ? "mes" : interno == "dia" && largo == 4 ? "anio" : "";
+            return columnaInterior;
+        }
+        if (llamada != null && llamada.CallTarget == null && llamada.Parameters.Count >= 2
+            && string.Equals(llamada.FunctionName.Value, "FORMAT", StringComparison.OrdinalIgnoreCase))
+        {
+            var col = SinParentesis(llamada.Parameters[0]) as ColumnReferenceExpression;
+            return col != null && EsNombreDeFecha(col) ? col : null;
+        }
+        var convert = e as ConvertCall;
+        if (convert != null && EsTipoTexto(convert.DataType))
+        {
+            var col = SinParentesis(convert.Parameter) as ColumnReferenceExpression;
+            if (col == null || (convert.Style == null && !EsNombreDeFecha(col))) return null;
+            int? estilo = convert.Style != null ? Entero(convert.Style) : null;
+            if (convert.Style != null && (estilo == null || !EstilosDeFecha.Contains(estilo.Value))) return null;
+            // Los estilos 0-2, 126, 128 y 129 también son de números (CONVERT(VARCHAR, nMonto, 1)): ahí la columna tiene
+            // que llamarse como fecha (dFecha).
+            if (estilo != null && !EstilosSoloDeFecha.Contains(estilo.Value) && !EsNombreDeFecha(col)) return null;
+            if (estilo == 112 || estilo == 12) grano = "dia";
+            return col;
+        }
+        var cast = e as CastCall;
+        if (cast != null && EsTipoTexto(cast.DataType))
+        {
+            var col = SinParentesis(cast.Parameter) as ColumnReferenceExpression;
+            return col != null && EsNombreDeFecha(col) ? col : null;
+        }
+        return null;
+    }
+
+    // Estilos de CONVERT para fechas (0-14, 20-25, 100-114, 120-131): con otro estilo (CONVERT(VARCHAR, nMonto, 1)) no es fecha.
+    private static readonly HashSet<int> EstilosDeFecha = new HashSet<int>(
+        Enumerable.Range(0, 15).Concat(Enumerable.Range(20, 6)).Concat(Enumerable.Range(100, 15)).Concat(Enumerable.Range(120, 12)));
+
+    private static readonly HashSet<int> EstilosSoloDeFecha = new HashSet<int>(
+        Enumerable.Range(3, 12).Concat(Enumerable.Range(20, 6)).Concat(Enumerable.Range(100, 15))
+            .Concat(new[] { 120, 121, 122, 123, 124, 125, 127, 130, 131 }));
+
+    private static bool EsTipoTexto(DataTypeReference tipo)
+    {
+        var sql = tipo as SqlDataTypeReference;
+        return sql != null && TiposDeTextoParaFecha.Contains(sql.SqlDataTypeOption.ToString());
+    }
+
+    private static bool EsNombreDeFecha(ColumnReferenceExpression columna)
+    {
+        var partes = columna.MultiPartIdentifier == null ? null : columna.MultiPartIdentifier.Identifiers;
+        string nombre = partes == null || partes.Count == 0 ? "" : partes[partes.Count - 1].Value;
+        return Regex.IsMatch(nombre, "^d[A-Z]") || Regex.IsMatch(nombre, "fecha", RegexOptions.IgnoreCase);
+    }
+
+    private static int? Entero(ScalarExpression valor)
+    {
+        var literal = SinParentesis(valor) as IntegerLiteral;
+        int numero;
+        return literal != null && int.TryParse(literal.Value, out numero) ? numero : (int?)null;
     }
 
     // ISNULL sobre una columna: si es de una tabla física (o de una temporal que se llena desde una), se pide

@@ -545,7 +545,30 @@ _SUGERENCIA_FUNCION = {
 }
 
 
-_FUNCIONES_DE_FECHA = {"YEAR", "MONTH", "DAY", "DATEPART", "EOMONTH"}
+_FUNCIONES_DE_FECHA = {"YEAR", "MONTH", "DAY", "DATEPART", "EOMONTH", "FECHA_TEXTO"}
+
+# Fecha convertida a texto en el filtro (usuaria, 11 dic.): el rango que da las mismas filas, según lo que se compara.
+_RANGO_DE_FECHAS = {
+    "dia": "{c} >= @dFecha AND {c} < DATEADD(DAY, 1, @dFecha)",
+    "mes": "{c} >= @dInicioMes AND {c} < DATEADD(MONTH, 1, @dInicioMes)",
+    "anio": "{c} >= @dInicioAnio AND {c} < DATEADD(YEAR, 1, @dInicioAnio)",
+    "": "{c} >= @dDesde AND {c} < @dHasta",
+}
+
+
+def _rango_de_fechas(hechos: List[Dict]) -> Optional[Partes]:
+    """Filtros que pasan la fecha a texto: se filtra por un rango de fechas, con el ejemplo de la primera columna."""
+    if not all(h.get("funcion") == "FECHA_TEXTO" for h in hechos):
+        return None
+    veces = Counter(h["expresion"] for h in hechos)
+    expresiones = [f"{e} ({n} veces)" if n > 1 else e for e, n in veces.items()]
+    if len(hechos) == 1:
+        problema = f"Se identificó un filtro que convierte la fecha {hechos[0]['columna']} a texto: {hechos[0]['expresion']}."
+    else:
+        problema = f"Se identificaron {len(hechos)} filtros que convierten la fecha a texto: {_enumerar(expresiones)}."
+    ejemplo = _RANGO_DE_FECHAS.get(hechos[0].get("grano") or "", _RANGO_DE_FECHAS[""]).format(c=hechos[0]["columna"])
+    return problema, (f"Se recomienda filtrar por un rango de fechas (ej.: {ejemplo}), ya que una función sobre la "
+                      f"columna impide que SQL Server use su índice para buscar.")
 
 
 def _funcion_columna(h: Dict) -> Partes:
@@ -556,6 +579,9 @@ def partes_funcion_columna(hechos: List[Dict]) -> Partes:
     """«Filtro que no aprovecha el índice» (usuaria, 18 nov.: entendible, sin redundar y sin exagerar). No se afirma que
     recorra toda la tabla: si otra condición ya busca por un índice (cPersCod = @c), la función no cuesta; Genesis no
     conoce los índices. Cada expresión una vez, con «(2 veces)» si se repite."""
+    rango = _rango_de_fechas(hechos)
+    if rango:
+        return rango
     veces = Counter(h["expresion"] for h in hechos)
     expresiones = [f"{e} ({n} veces)" if n > 1 else e for e, n in veces.items()]
     funciones = {h["funcion"] for h in hechos}
@@ -651,6 +677,16 @@ def _join_sin_relacion(h: Dict) -> Partes:
     return (f"Se identificó un JOIN con {h['tabla']} cuya condición no utiliza ninguna columna de esa tabla.",
             f"Se recomienda relacionarla por su campo en común (ej.: ON {h['alias']}.nCodigo = {h['otra']}.nCodigo), ya "
             f"que, de lo contrario, se cruza con todos sus registros y el resultado puede ser incorrecto.")
+
+
+_LEFT_JOIN_SIN_USO = ("Se recomienda validar si es necesario y, si no lo es, retirarlo, ya que no aporta datos al "
+                      "resultado y, si encuentra más de una fila por registro, repite las filas y los totales (SUM, "
+                      "COUNT) salen mayores.")
+
+
+def _left_join_sin_uso(h: Dict) -> Partes:
+    """Aprobado por la usuaria (11 dic., PRB11 dbo.pa_RiesgosReporteCifrasBalance L263): que validen."""
+    return (f"Se identificó un LEFT JOIN con {h['tabla']} cuyas columnas no se usan en la consulta.", _LEFT_JOIN_SIN_USO)
 
 
 def _decimal_sin_decimales(h: Dict) -> Partes:
@@ -1001,6 +1037,7 @@ MENSAJES: Dict[str, Tuple[Severidad, Callable[[Dict], Optional[Partes]]]] = {
     "UNION_EN_SUMA": (Severidad.ALTO, _union_en_suma),  # el total puede salir menor (usuaria, 9 dic.)
     "DECIMAL_SIN_DECIMALES": (Severidad.MEDIO, _decimal_sin_decimales),  # medio (usuaria, 10 dic.)
     "JOIN_SIN_RELACION": (Severidad.MEDIO, _join_sin_relacion),  # medio (usuaria, 10 dic.)
+    "LEFT_JOIN_SIN_USO": (Severidad.BAJO, _left_join_sin_uso),  # bajo: es «validar» (usuaria, 11 dic.)
     "DISTINCT_CON_JOIN": (Severidad.BAJO, _distinct),
     "ORDER_BY_EN_INSERT": (Severidad.BAJO, _orden_insert),
     "ANIDAMIENTO_EXCESIVO": (Severidad.BAJO, _anidamiento),
@@ -1110,6 +1147,7 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
     "TOP_SIN_ORDER_BY": ("TOP sin ORDER BY", lambda h: h["top"], None),
     "DECIMAL_SIN_DECIMALES": ("datos en DECIMAL o NUMERIC sin indicar sus decimales", lambda h: h["elemento"], None),
     "JOIN_SIN_RELACION": ("JOIN cuya condición no utiliza ninguna columna de la tabla unida", lambda h: h["tabla"], None),
+    "LEFT_JOIN_SIN_USO": ("LEFT JOIN cuyas columnas no se usan en la consulta", lambda h: h["tabla"], None),
     "LIKE_COMODIN_INICIO": ("LIKE con el comodín al inicio", lambda h: f"{h['columna']} LIKE '{h['patron']}'", None),
     "OR_ENTRE_COLUMNAS": ("OR entre columnas en el WHERE", lambda h: f"{h['primera']} OR {h['segunda']}", None),
     "COLUMNA_REPETIDA_EN_TABLA": ("columnas que se definen dos veces", lambda h: f"{h['columna']} en {h['tabla']}", None),
@@ -1198,7 +1236,7 @@ _PLURALES: Dict[str, Tuple[str, Callable[[Dict], str], Optional[str]]] = {
 
 # Tipos cuyo número es la cantidad de casos (cada TOP, cada comparación), no de cosas distintas (22 nov.).
 _CUENTA_CASOS = {
-    "FUNCION_ESCALAR_POR_FILA", "TOP_SIN_ORDER_BY", "JOIN_SIN_RELACION", "LIKE_COMODIN_INICIO",
+    "FUNCION_ESCALAR_POR_FILA", "TOP_SIN_ORDER_BY", "JOIN_SIN_RELACION", "LEFT_JOIN_SIN_USO", "LIKE_COMODIN_INICIO",
     "OR_ENTRE_COLUMNAS", "DIVISION_SIN_NULLIF",
     "ASIGNACION_VARIAS_FILAS", "BETWEEN_FECHA_SIN_HORA", "BETWEEN_FECHA_VALIDAR", "COMPARACION_CON_NULL",
     "CONVERSION_PREVISIBLE",
@@ -1239,6 +1277,9 @@ _QUE_HACER_EN_PLURAL = {
                                  "(error 2705).",
     "JOIN_SIN_RELACION": "Se recomienda relacionar cada tabla por su campo en común, ya que, de lo contrario, se cruza "
                          "con todos sus registros y el resultado puede ser incorrecto.",
+    "LEFT_JOIN_SIN_USO": "Se recomienda validar si son necesarios y, si no lo son, retirarlos, ya que no aportan datos "
+                         "al resultado y, si encuentran más de una fila por registro, repiten las filas y los totales "
+                         "(SUM, COUNT) salen mayores.",
     "OR_ENTRE_COLUMNAS": "Se recomienda evaluar separarlos en dos consultas con UNION ALL, ya que un OR entre "
                          "columnas distintas suele impedir el uso de los índices.",
     "DIVISION_SIN_NULLIF": "Se recomienda proteger cada divisor con NULLIF(divisor, 0), ya que si el divisor es 0 el "

@@ -25,7 +25,7 @@ from app.reglas.reglas_procedimientos_normales import REGLAS_PROCEDIMIENTOS_NORM
 _COMENTARIOS = re.compile(r"/\*[\s\S]*?(?:\*/|$)|--[^\n]*")
 _TEXTOS = re.compile(r"N?'(?:[^']|'')*'?")
 _PARTE = r'(?:\[[^\]]+\]|"[^"]+"|[A-Za-z_#@][\w$#@]*)'
-_NOMBRE = rf"(?P<nombre>{_PARTE}(?:\s*\.\s*{_PARTE}){{0,3}})"
+_NOMBRE = rf"(?P<nombre>{_PARTE}(?:\s*\.(?:\s*\.)?\s*{_PARTE}){{0,3}})"
 
 # Lo propio de los procedimientos que en un script no se observa (nombre, encabezado, parámetros, CREATE OR ALTER).
 _NO_APLICA = {
@@ -64,7 +64,7 @@ _ROLLBACK = re.compile(r"\bROLLBACK\b", re.IGNORECASE)
 _REFERENCIAS = re.compile(
     rf"\b(?:FROM|JOIN|INTO|UPDATE|MERGE(?:\s+INTO)?|TRUNCATE\s+TABLE|DELETE(?:\s+FROM)?)\s+{_NOMBRE}",
     re.IGNORECASE)
-_ALIAS = re.compile(rf"\b(?:FROM|JOIN)\s+{_PARTE}(?:\s*\.\s*{_PARTE}){{0,3}}\s+(?:AS\s+)?(?P<alias>[A-Za-z_]\w*)",
+_ALIAS = re.compile(rf"\b(?:FROM|JOIN)\s+{_PARTE}(?:\s*\.(?:\s*\.)?\s*{_PARTE}){{0,3}}\s+(?:AS\s+)?(?P<alias>[A-Za-z_]\w*)",
                     re.IGNORECASE)
 _CTE = re.compile(r"(?:\bWITH|,)\s*(?P<nombre>[A-Za-z_]\w*)\s*(?:\([^()]*\))?\s*AS\s*\(", re.IGNORECASE)
 _PALABRAS = {

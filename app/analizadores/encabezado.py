@@ -102,6 +102,24 @@ QUE_HACER_ENCABEZADO_INCOMPLETO = (
 )
 
 
+# Cambio registrado suelto, sin sección de control de cambios (usuaria, 12 dic., PRB11
+# dbo.pa_RiesgosReporteCreditoNoDesembolsado: «-- Fecha Actualizacion: 15/08/2023 / -- Modificacion: Adecuación…»).
+# El cambio está; solo se pide ordenarlo debajo como en el modelo.
+_CAMBIO_SUELTO = re.compile(
+    r"\b(Fecha\s+(?:de\s+)?(?:actualizaci[oó]n|modificaci[oó]n)|Actualizaci[oó]n|Modificaci[oó]n|Modificado\s+por)"
+    r"\s*[:|]\s*\S", re.IGNORECASE)
+QUE_HACER_CAMBIO_SUELTO = (
+    "registrarlo debajo, en una sección «Control de cambios» (Fecha | Autor | Descripción), ya que así se mantiene "
+    "el orden y la consistencia con el modelo documentado."
+)
+
+
+def _cambio_suelto(encabezado: str) -> Optional[str]:
+    """Las etiquetas del cambio suelto, como se escribieron («Fecha Actualizacion, Modificacion»)."""
+    etiquetas = list(dict.fromkeys(" ".join(m.group(1).split()) for m in _CAMBIO_SUELTO.finditer(encabezado)))
+    return ", ".join(etiquetas) if etiquetas else None
+
+
 def _inicio_del_cuerpo(limpio: str, desde: int) -> int:
     """Posición de la primera instrucción del cuerpo: tras el AS (fuera de paréntesis) y, si lo hay, el BEGIN."""
     profundidad = 0
@@ -184,6 +202,17 @@ def _encabezado_observado(texto: str, limpio: str, procedimiento) -> Optional[Tu
             faltan.remove(dato)
             if etiqueta[0] is not None:  # None: variante válida («FECHAS:», «AUTORES:»): el dato está
                 mal_escritas.append(etiqueta)
+    suelto = _cambio_suelto(encabezado) if "el control de cambios" in faltan else None
+    if suelto:
+        faltan.remove("el control de cambios")
+        cambio = f"el cambio ({suelto}) fuera de una sección de control de cambios"
+        if not faltan:
+            return comentarios[0].inicio, (
+                f"Se identificó que el encabezado registra {cambio}. Se recomienda {QUE_HACER_CAMBIO_SUELTO}")
+        return comentarios[0].inicio, (
+            f"Se identificó que el encabezado del procedimiento no indica {_enumerar(faltan)}. También registra "
+            f"{cambio}. Se recomienda completar los datos que faltan y "
+            f"{QUE_HACER_CAMBIO_SUELTO.replace('registrarlo', 'registrar el cambio', 1)}")
     if not faltan and not mal_escritas:
         return None
     avisos = [f"la etiqueta {escrita} parece mal escrita (¿{correcta}?)" for escrita, correcta in mal_escritas]
